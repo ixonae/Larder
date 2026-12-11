@@ -33,14 +33,14 @@ function fixtureDirectory(): string {
 
 it("allows frontend modules and shared dependencies while excluding Larder data", async () => {
   vi.stubEnv("DATA_DIR", undefined);
-  const resolved = await resolveConfig(config, "serve");
+  const { config: clientConfig } = (await startServer({})).environments.client;
   for (const file of [
     "src/main.tsx",
     "../../packages/shared/src/index.ts",
     "node_modules/.vite/deps/react.js",
     "../../node_modules/.pnpm/react@19.3.1/node_modules/react/index.js",
   ]) {
-    expect(isFileLoadingAllowed(resolved, normalizePath(resolve(web, file)))).toBe(true);
+    expect(isFileLoadingAllowed(clientConfig, normalizePath(resolve(web, file)))).toBe(true);
   }
   for (const file of [
     "../../data/larder.db",
@@ -48,7 +48,7 @@ it("allows frontend modules and shared dependencies while excluding Larder data"
     "../api/data/larder.db",
     "../../custom-state/example.webp",
   ]) {
-    expect(isFileLoadingAllowed(resolved, normalizePath(resolve(web, file)))).toBe(false);
+    expect(isFileLoadingAllowed(clientConfig, normalizePath(resolve(web, file)))).toBe(false);
   }
 });
 
