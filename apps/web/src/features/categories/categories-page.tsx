@@ -1,16 +1,25 @@
 import {
+  ancestors,
   type BarSummary,
+  buildTree,
   CATEGORY_KIND_LABEL,
+  CATEGORY_KINDS,
   type Category,
+  type CategoryKind,
   type CategoryTreeNode,
+  flattenTree,
   hasRole,
+  searchKey,
 } from "@larder/shared";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { type JSX, type ReactNode, useState } from "react";
+import { type ChangeEvent, type JSX, type ReactNode, useState } from "react";
 import { categoryTreeQuery, useCategoryMutations } from "@/api/categories.ts";
 import { BarGate } from "@/components/bar-gate.tsx";
+import { ChoiceMenu } from "@/components/choice-menu.tsx";
+import { NoMatches } from "@/components/clear-filters.tsx";
 import { ConfirmDialog } from "@/components/confirm-dialog.tsx";
+import { SearchInput } from "@/components/search-input.tsx";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states.tsx";
 import { Thumbnail } from "@/components/thumbnail.tsx";
 import { toast } from "@/components/toaster.tsx";
@@ -18,14 +27,19 @@ import { Button } from "@/components/ui/button.tsx";
 import { onClosed } from "@/lib/dialog.ts";
 import { CategorySheet, type SheetTarget } from "./category-sheet.tsx";
 
-const Title = (): JSX.Element => <h1 className="text-3xl">Categories</h1>;
+const Title = (): JSX.Element => <h1 className="text-3xl max-sm:text-2xl">Categories</h1>;
+
+const KIND_OPTIONS: { value: CategoryKind | undefined; label: string }[] = [
+  { value: undefined, label: "All kinds" },
+  ...CATEGORY_KINDS.map((value) => ({ value, label: CATEGORY_KIND_LABEL[value] })),
+];
 
 export function CategoriesPage(): JSX.Element {
   return (
     <BarGate title="Categories">
       {(bar: BarSummary): JSX.Element => (
         <section className="mx-auto flex max-w-5xl flex-col gap-4">
-          <CategoriesView barId={bar.id} canEdit={hasRole(bar.role, "editor")} />
+          <CategoriesView key={bar.id} barId={bar.id} canEdit={hasRole(bar.role, "editor")} />
         </section>
       )}
     </BarGate>
@@ -35,11 +49,26 @@ export function CategoriesPage(): JSX.Element {
 interface RowActions {
   /** Viewers only read: the add, edit and delete buttons are hidden. */
   canEdit: boolean;
-  expanded: ReadonlySet<string>;
+  isOpen: (id: string) => boolean;
   toggle: (id: string) => void;
   add: (parent: Category) => void;
   edit: (category: Category) => void;
   remove: (category: Category) => void;
+}
+
+/** Keep matching categories and the ancestors that show where they are in the tree. */
+function matchingTree(
+  nodes: CategoryTreeNode[],
+  query: string,
+  kind: CategoryKind | undefined,
+  parentPath: string = "",
+): CategoryTreeNode[] {
+  return nodes.flatMap((node) => {
+    const path = `${parentPath} ${searchKey(node.name)}`.trim();
+    const children = matchingTree(node.children, query, kind, path);
+    const matches = path.includes(query) && (kind === undefined || node.kind === kind);
+    return matches || children.length > 0 ? [{ ...node, children }] : [];
+  });
 }
 
 function CategoriesView({
@@ -49,20 +78,54 @@ function CategoriesView({
   const tree = useQuery(categoryTreeQuery(barId, true));
   const { remove } = useCategoryMutations(barId);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedMatches, setCollapsedMatches] = useState<ReadonlySet<string>>(new Set());
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState<CategoryKind>();
   const [target, setTarget] = useState<SheetTarget | null>(null);
   const [deleting, setDeleting] = useState<Category | null>(null);
+  const query = searchKey(q.trim());
+  const filtering = query !== "" || kind !== undefined;
+  const categories: CategoryTreeNode[] = tree.data ?? [];
+  const nodes = filtering ? matchingTree(categories, query, kind) : categories;
+  const branchIds = flattenTree(nodes).flatMap(({ item }) => item.parent_id ?? []);
+  const isOpen = (id: string): boolean =>
+    filtering ? !collapsedMatches.has(id) : expanded.has(id);
+  const setAll = (expand: boolean): void => {
+    if (filtering) setCollapsedMatches(new Set(expand ? [] : branchIds));
+    else setExpanded(new Set(expand ? branchIds : []));
+  };
+
+  const clearFilters = (): void => {
+    setQ("");
+    setKind(undefined);
+    setCollapsedMatches(new Set());
+  };
+  /** Opens the branch of a new category, and clears the search and kind if they would hide it. */
+  const reveal = (created: Category): void => {
+    const items: Category[] = [...flattenTree(categories).map(({ item }) => item), created];
+    const matching = flattenTree(matchingTree(buildTree(items), query, kind));
+    if (!matching.some(({ item }) => item.id === created.id)) clearFilters();
+    const branch = new Set(ancestors(items, created.id).map(({ id }) => id));
+    setExpanded((prev) => new Set([...prev, ...branch]));
+    setCollapsedMatches((prev) => new Set([...prev].filter((id) => !branch.has(id))));
+  };
 
   const actions: RowActions = {
     canEdit,
-    expanded,
+    isOpen,
     toggle: (id: string) =>
-      setExpanded((prev) => {
+      (filtering ? setCollapsedMatches : setExpanded)((prev) => {
         const next = new Set(prev);
         if (!next.delete(id)) next.add(id);
         return next;
       }),
     add: (parent: Category) => {
       setExpanded((prev) => new Set(prev).add(parent.id));
+      setCollapsedMatches((prev) => {
+        const next = new Set(prev);
+        next.delete(parent.id);
+        return next;
+      });
       setTarget({ editing: null, parentId: parent.id });
     },
     edit: (category: Category) => setTarget({ editing: category, parentId: null }),
@@ -83,10 +146,12 @@ function CategoriesView({
     content = (
       <EmptyState title="No categories yet">Add one to start organising your bar.</EmptyState>
     );
+  } else if (nodes.length === 0) {
+    content = <NoMatches title="No categories match" onClear={clearFilters} />;
   } else {
     content = (
       <nav aria-label="Category tree">
-        <TreeList nodes={tree.data} depth={0} actions={actions} />
+        <TreeList nodes={nodes} depth={0} actions={actions} />
       </nav>
     );
   }
@@ -103,12 +168,58 @@ function CategoriesView({
         )}
       </div>
 
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+        <SearchInput
+          className="lg:min-w-56 lg:flex-1"
+          aria-label="Search categories"
+          placeholder="Search categories"
+          value={q}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+            setQ(event.currentTarget.value);
+            setCollapsedMatches(new Set());
+          }}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <ChoiceMenu
+            label="Kind"
+            options={KIND_OPTIONS}
+            initial={undefined}
+            value={kind}
+            onChange={(value: CategoryKind | undefined): void => {
+              setKind(value);
+              setCollapsedMatches(new Set());
+            }}
+          />
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={branchIds.every(isOpen)}
+              onClick={(): void => setAll(true)}
+            >
+              Expand all
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!branchIds.some(isOpen)}
+              onClick={(): void => setAll(false)}
+            >
+              Collapse all
+            </Button>
+          </div>
+        </div>
+      </div>
+
       {content}
 
       <CategorySheet
         barId={barId}
-        tree={tree.data ?? []}
+        tree={categories}
         target={target}
+        onCreated={reveal}
         onClose={(): void => setTarget(null)}
       />
       {deleting && (
@@ -159,12 +270,13 @@ function TreeRow({
   actions: RowActions;
 }>): JSX.Element {
   const { children, ...category } = node;
-  const open = actions.expanded.has(node.id);
+  const open = actions.isOpen(node.id);
   return (
     <li>
       <div
-        className="flex items-center gap-1 rounded-md hover:bg-accent/50"
-        style={{ paddingLeft: `${depth * 1.25}rem` }}
+        className="flex items-center rounded-md hover:bg-accent/50 max-sm:[&>button]:size-8 sm:gap-1"
+        // Bound indentation so the name stays readable beside the row actions.
+        style={{ paddingLeft: `min(${Math.min(depth, 5)}rem, ${depth * 2.5}vw, 12%)` }}
       >
         {children.length > 0 ? (
           <Button
@@ -177,11 +289,11 @@ function TreeRow({
             {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
           </Button>
         ) : (
-          <span className="size-9 shrink-0" />
+          <span className="size-8 shrink-0 sm:size-9" />
         )}
         <Thumbnail imageId={node.image_id} artworkKey={node.image_artwork_key} className="size-7" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate">{node.name}</div>
+        <div className="min-w-0 flex-1 max-sm:pl-1">
+          <div className="wrap-anywhere">{node.name}</div>
           {node.always_available && (
             <div className="text-muted-foreground text-xs">Always available</div>
           )}

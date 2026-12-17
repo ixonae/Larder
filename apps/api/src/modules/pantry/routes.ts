@@ -11,6 +11,7 @@ import {
   createPantryIngredient,
   deletePantryIngredient,
   getPantryIngredient,
+  listPantryCategoryIds,
   listPantryIngredients,
   updatePantryIngredient,
 } from "./service.ts";
@@ -20,6 +21,7 @@ export const pantryRoutes = new Hono<AppEnv>()
   .get("/", validate("query", listPantryIngredientsQuerySchema), (c) =>
     c.json(listPantryIngredients(c.var.ctx, c.req.valid("query"))),
   )
+  .get("/category-ids", (c) => c.json(listPantryCategoryIds(c.var.ctx)))
   .get("/:id", (c) => c.json(getPantryIngredient(c.var.ctx, c.req.param("id"))))
   .post("/", requireRole("editor"), validate("json", createPantryIngredientSchema), (c) =>
     c.json(createPantryIngredient(c.var.ctx, c.req.valid("json")), 201),

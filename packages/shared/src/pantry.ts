@@ -22,6 +22,10 @@ export const pantryIngredientSchema = z.object({
 });
 export type PantryIngredient = z.infer<typeof pantryIngredientSchema>;
 
+/** `GET /pantry-ingredients/category-ids`: categories in use across the whole pantry. */
+export const pantryCategoryIdsSchema = z.object({ items: z.array(idSchema) });
+export type PantryCategoryIds = z.infer<typeof pantryCategoryIdsSchema>;
+
 const fields = z.object({
   name: z.string().trim().min(1).max(PANTRY_INGREDIENT_NAME_MAX),
   category_id: idSchema,

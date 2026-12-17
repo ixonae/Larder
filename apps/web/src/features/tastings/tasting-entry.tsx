@@ -36,7 +36,7 @@ export function TastingEntry({
   return (
     <li className="flex gap-3 p-3" aria-label={`${tasting.product.name}, ${day}`}>
       {showBottle && <Thumbnail imageId={tasting.product.image_id} icon={Wine} />}
-      <div className="grid min-w-0 flex-1 gap-1">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-1 wrap-anywhere">
         {showBottle && (
           <Link
             to="/bottles/$productId"
@@ -59,7 +59,7 @@ export function TastingEntry({
             </span>
           )}
         </div>
-        {tasting.notes && <p className="whitespace-pre-line break-words">{tasting.notes}</p>}
+        {tasting.notes && <p className="max-w-prose whitespace-pre-line">{tasting.notes}</p>}
       </div>
       {(mine || tasting.can_delete) && (
         <div className="-mr-1 flex shrink-0 items-start">

@@ -89,6 +89,15 @@ export function listPantryIngredients(
     .all();
 }
 
+export function listPantryCategoryIds(db: Executor, barId: string): string[] {
+  return db
+    .selectDistinct({ id: pantryIngredients.category_id })
+    .from(pantryIngredients)
+    .where(eq(pantryIngredients.bar_id, barId))
+    .all()
+    .map(({ id }) => id);
+}
+
 export function findPantryIngredient(
   db: Executor,
   barId: string,

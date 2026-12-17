@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import { type ReactElement, useId, useState } from "react";
 import type { ChipOption } from "@/components/chip-radio-group.tsx";
+import { filterPill } from "@/components/filter-pill.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.tsx";
 
 /**
@@ -34,11 +35,7 @@ export function ChoiceMenu<T extends string | number | boolean | undefined>({
       <PopoverTrigger
         type="button"
         aria-label={label}
-        className={cn(
-          "flex h-7 items-center gap-1.5 rounded-full border text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50",
-          Icon ? "w-7 justify-center" : "px-2.5",
-          active && "border-brand/50 bg-brand/10 text-brand",
-        )}
+        className={cn(filterPill({ active }), Icon && "w-7 justify-center px-0")}
       >
         {Icon ? (
           <Icon className="size-3.5" aria-hidden />

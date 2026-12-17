@@ -45,11 +45,14 @@ export function CategorySheet({
   barId,
   tree,
   target,
+  onCreated,
   onClose,
 }: Readonly<{
   barId: string;
   tree: CategoryTreeNode[];
   target: SheetTarget | null;
+  /** Called with a newly created category, before the sheet closes. */
+  onCreated: (category: Category) => void;
   onClose: () => void;
 }>): JSX.Element {
   return (
@@ -61,7 +64,15 @@ export function CategorySheet({
           </SheetTitle>
           <SheetDescription>Categories group bottles and recipe ingredients.</SheetDescription>
         </SheetHeader>
-        {target && <CategoryForm barId={barId} tree={tree} target={target} onDone={onClose} />}
+        {target && (
+          <CategoryForm
+            barId={barId}
+            tree={tree}
+            target={target}
+            onCreated={onCreated}
+            onDone={onClose}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -71,11 +82,13 @@ function CategoryForm({
   barId,
   tree,
   target: { editing, parentId },
+  onCreated,
   onDone,
 }: Readonly<{
   barId: string;
   tree: CategoryTreeNode[];
   target: SheetTarget;
+  onCreated: (category: Category) => void;
   onDone: () => void;
 }>): JSX.Element {
   const { create, update } = useCategoryMutations(barId);
@@ -116,6 +129,7 @@ function CategoryForm({
         ? await update.mutateAsync({ id: editing.id, json })
         : await create.mutateAsync(json);
       await picture.apply(saved.id, editing ? "Category saved" : "Category created");
+      if (!editing) onCreated(saved);
       onDone();
     } catch (err) {
       if (applyServerErrors(form, err)) return;

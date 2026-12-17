@@ -126,6 +126,40 @@ describe("CategoriesPage", () => {
     expect(visibleNames()).toEqual(["Juice", "Spirit"]);
   });
 
+  it("expands and collapses all branches, including the ancestors of filtered matches", async () => {
+    const { user } = await openPage();
+    const expand = screen.getByRole("button", { name: "Expand all" });
+    const collapse = screen.getByRole("button", { name: "Collapse all" });
+    expect(collapse).toBeDisabled();
+    await user.click(expand);
+    expect(visibleNames()).toEqual(["Juice", "Lime juice", "Spirit", "Gin", "Rum", "White rum"]);
+    expect(expand).toBeDisabled();
+    await user.click(collapse);
+    expect(visibleNames()).toEqual(["Juice", "Spirit"]);
+
+    const search = screen.getByRole("searchbox", { name: "Search categories" });
+    await user.type(search, "WHITE RUM");
+    expect(visibleNames()).toEqual(["Spirit", "Rum", "White rum"]);
+    await user.click(collapse);
+    expect(visibleNames()).toEqual(["Spirit"]);
+    await user.click(expand);
+    await user.click(screen.getByRole("button", { name: "Collapse Rum" }));
+    expect(visibleNames()).toEqual(["Spirit", "Rum"]);
+    await user.click(expand);
+    expect(visibleNames()).toEqual(["Spirit", "Rum", "White rum"]);
+
+    await user.click(screen.getByRole("button", { name: "Kind" }));
+    await user.click(screen.getByRole("radio", { name: "Juice" }));
+    expect(screen.getByText("No categories match")).toBeVisible();
+    await user.clear(search);
+    expect(visibleNames()).toEqual(["Juice", "Lime juice"]);
+    await user.type(search, "gin");
+    await user.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Kind" })).toHaveTextContent(/^Kind$/);
+    expect(visibleNames()).toEqual(["Juice", "Spirit"]);
+  });
+
   it("hides the add, edit and delete actions from a viewer", async () => {
     const bars = meFixture.bars.map((b) => ({ ...b, role: "viewer" as const }));
     server.use(http.get("/api/me", () => HttpResponse.json({ ...meFixture, bars })));
@@ -230,6 +264,52 @@ describe("CategoriesPage", () => {
     // Retry the tree lookup too: it is hidden from assistive tech until the sheet has closed.
     await waitFor(() => expect(within(tree()).getByText("Yuzu juice")).toBeInTheDocument());
     expect(within(tree()).getByText("Always available")).toBeInTheDocument();
+  });
+
+  it("clears the search and kind when they would hide a new category, and only then", async () => {
+    const { user } = await openPage();
+    const search = screen.getByRole("searchbox", { name: "Search categories" });
+    const addUnderRum = async (name: string): Promise<void> => {
+      await user.click(screen.getByRole("button", { name: "Add under Rum" }));
+      const sheet = screen.getByRole("dialog", { name: "New category" });
+      await user.type(within(sheet).getByLabelText("Name"), name);
+      await user.click(within(sheet).getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    };
+    await user.type(search, "white");
+    await user.click(screen.getByRole("button", { name: "Kind" }));
+    await user.click(screen.getByRole("radio", { name: "Spirit" }));
+
+    await addUnderRum("White overproof");
+    expect(search).toHaveValue("white");
+    expect(visibleNames()).toEqual(["Spirit", "Rum", "White overproof", "White rum"]);
+
+    await addUnderRum("Dark rum");
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Kind" })).toHaveTextContent(/^Kind$/);
+    expect(visibleNames()).toEqual([
+      "Juice",
+      "Spirit",
+      "Gin",
+      "Rum",
+      "Dark rum",
+      "White overproof",
+      "White rum",
+    ]);
+  });
+
+  it("opens the collapsed branch of a new category that matches the search", async () => {
+    const { user } = await openPage();
+    await user.type(screen.getByRole("searchbox", { name: "Search categories" }), "rum");
+    await user.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(visibleNames()).toEqual(["Spirit"]);
+    await user.click(screen.getByRole("button", { name: "Add category" }));
+    const sheet = screen.getByRole("dialog", { name: "New category" });
+    await user.type(within(sheet).getByLabelText("Name"), "Dark rum");
+    await choose(user, "Parent", "Rum");
+    await user.click(within(sheet).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(visibleNames()).toEqual(["Spirit", "Rum", "Dark rum", "White rum"]);
   });
 
   it("shows the saved availability setting and lets an editor clear it", async () => {

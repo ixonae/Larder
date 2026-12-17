@@ -37,7 +37,7 @@ function CommentItem({
   return (
     <li className="grid gap-1.5 border-t pt-3 first:border-t-0 first:pt-0">
       <div className="flex flex-wrap items-center gap-x-2 text-sm">
-        <strong className="font-medium">{comment.author.display_name}</strong>
+        <strong className="wrap-anywhere font-medium">{comment.author.display_name}</strong>
         <span className="text-muted-foreground">{relativeTime(comment.created_at)}</span>
         {comment.edited && <span className="text-muted-foreground">(edited)</span>}
         {comment.is_private && <PrivateFeedbackLabel />}
@@ -83,7 +83,7 @@ function CommentItem({
           onCancel={(): void => setEditing(false)}
         />
       ) : (
-        <p className="whitespace-pre-line break-words">{comment.body}</p>
+        <p className="max-w-prose wrap-anywhere whitespace-pre-line">{comment.body}</p>
       )}
     </li>
   );

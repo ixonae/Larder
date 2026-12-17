@@ -13,7 +13,7 @@ import { categoryTreeQuery } from "@/api/categories.ts";
 import type { ComboboxOption } from "@/components/combobox.tsx";
 import { ErrorState, LoadingState } from "@/components/states.tsx";
 
-export type CategoryOption = ComboboxOption & { item: Category };
+export type CategoryOption = ComboboxOption & { item: Category; depth: number };
 
 /**
  * Combobox options for a category picker: the tree in display order, indented for browsing, each

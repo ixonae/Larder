@@ -32,7 +32,7 @@ export const bottleSearchSchema = z.object({
 /** A small count next to a tab label; nothing for zero. */
 const Count = ({ value }: { value: number }): JSX.Element | null =>
   value > 0 ? (
-    <span className={badge({ tone: "muted", className: "tabular-nums" })}>{value}</span>
+    <span className={badge({ tone: "muted", className: "tabular-nums max-sm:px-1" })}>{value}</span>
   ) : null;
 
 export function BottleDetailPage(): JSX.Element {
@@ -75,7 +75,7 @@ function BottleView({
       );
   } else body = <BottleDetails bar={bar} product={product.data} />;
   return (
-    <section className="mx-auto flex max-w-3xl flex-col gap-4">
+    <section className="mx-auto flex max-w-5xl flex-col gap-4">
       <BackLink />
       {body}
     </section>
@@ -109,7 +109,9 @@ function BottleDetails({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="min-w-0 flex-1 text-3xl">{product.name}</h1>
+        <h1 className="min-w-0 grow basis-full wrap-anywhere text-3xl sm:basis-48">
+          {product.name}
+        </h1>
         <FavouriteButton
           favourite={product.is_favourite}
           disabled={setFavourite.pendingIds.includes(product.id)}
@@ -150,7 +152,10 @@ function BottleDetails({
           })
         }
       >
-        <TabsList aria-label="Bottle sections">
+        <TabsList
+          aria-label="Bottle sections"
+          className="max-sm:[&>button]:gap-1 max-sm:[&>button]:px-1 max-sm:[&>button]:text-xs"
+        >
           <TabsTrigger value="details">Details</TabsTrigger>
           <TabsTrigger value="tastings">
             Tastings <Count value={product.tasting_summary.count} />
@@ -176,11 +181,13 @@ function BottleDetails({
               .map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd>{value}</dd>
+                  <dd className="wrap-anywhere">{value}</dd>
                 </div>
               ))}
           </dl>
-          {product.description && <p className="whitespace-pre-line">{product.description}</p>}
+          {product.description && (
+            <p className="max-w-prose wrap-anywhere whitespace-pre-line">{product.description}</p>
+          )}
         </TabsContent>
         <TabsContent value="tastings">
           <BottleTastings bar={bar} product={product} canEdit={canEdit} />

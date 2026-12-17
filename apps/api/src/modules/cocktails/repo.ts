@@ -7,7 +7,7 @@ import { invalid } from "../../errors.ts";
 import { isFavourite } from "../favourites/repo.ts";
 import { selectArtworkKey } from "../images/repo.ts";
 import { avgRatingSort } from "./feedback-repo.ts";
-import { usesCategories } from "./ingredients-repo.ts";
+import { usesBottle, usesCategories } from "./ingredients-repo.ts";
 
 const { bar_id: _barId, created_by: _createdBy, ...fields } = getTableColumns(cocktails);
 const columns: typeof fields & { image_artwork_key: SQL<string | null> } = {
@@ -74,8 +74,7 @@ export function listCocktails(
     limit,
   }: Omit<ListCocktailsQuery, "limit"> & { limit?: number },
   after: NameCursor | undefined,
-  /** One list of category IDs per chosen ingredient: a cocktail needs a line in each. */
-  ingredientCategories: string[][],
+  { ingredientCategories, bottleIds }: { ingredientCategories: string[][]; bottleIds: string[] },
   userId: string,
 ): (CocktailRow & { key: string })[] {
   const byRating: boolean = sort === "rating";
@@ -109,6 +108,7 @@ export function listCocktails(
         ),
         favourite === true ? isFavourite("cocktail_id", userId) : undefined,
         ...ingredientCategories.map((ids) => usesCategories(db, barId, ids)),
+        ...bottleIds.map((id) => usesBottle(db, barId, id)),
         byRating ? afterRating(after) : afterName(nameKey, cocktails.id, after),
       ),
     )
