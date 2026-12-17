@@ -1,4 +1,4 @@
-import { searchKey } from "@larder/shared";
+import { MAX_FILTER_VALUES, searchKey } from "@larder/shared";
 import { cn } from "cn";
 import { Check, ChevronDown } from "lucide-react";
 import { type ReactElement, useState } from "react";
@@ -8,6 +8,7 @@ import {
   optionPath,
   SEARCH_THRESHOLD,
 } from "@/components/combobox.tsx";
+import { filterPill } from "@/components/filter-pill.ts";
 import {
   Command,
   CommandEmpty,
@@ -42,6 +43,8 @@ export function MultiCombobox({
   const names: string[] = values.map(
     (value) => options.find((option) => option.value === value)?.label ?? fallbackLabel,
   );
+  // The URL and the API refuse longer lists.
+  const full = values.length >= MAX_FILTER_VALUES;
   const toggle = (value: string): void =>
     onChange(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
 
@@ -51,10 +54,7 @@ export function MultiCombobox({
         type="button"
         role="combobox"
         aria-label={label}
-        className={cn(
-          "flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50",
-          names.length > 0 && "border-brand/50 bg-brand/10 text-brand",
-        )}
+        className={filterPill({ active: names.length > 0 })}
       >
         <span className="truncate">{names.length === 0 ? label : `${label}: ${names[0]}`}</span>
         {names.length > 1 && (
@@ -64,7 +64,7 @@ export function MultiCombobox({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-72 max-w-[calc(100vw-2rem)] p-0"
+        className="w-80 max-w-[calc(100vw-2rem)] p-0"
         onCloseAutoFocus={(event: Event) => event.preventDefault()}
       >
         <Command filter={matches}>
@@ -78,11 +78,19 @@ export function MultiCombobox({
                 <CommandItem
                   key={option.value}
                   value={option.value}
+                  aria-label={option.label}
+                  aria-description={option.context}
                   keywords={[searchKey(optionPath(option))]}
+                  disabled={full && !values.includes(option.value)}
                   onSelect={() => toggle(option.value)}
-                  style={{ paddingLeft: `${0.5 + (option.depth ?? 0)}rem` }}
+                  style={{ paddingLeft: `${0.5 + Math.min(option.depth ?? 0, 2) * 0.5}rem` }}
                 >
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  <span className="grid min-w-0 flex-1 gap-0.5 wrap-anywhere">
+                    {option.context && (
+                      <span className="text-muted-foreground text-xs">{option.context}</span>
+                    )}
+                    <span className="font-medium">{option.label}</span>
+                  </span>
                   <Check
                     className={cn(
                       "size-4 text-brand",
@@ -94,6 +102,11 @@ export function MultiCombobox({
               ))}
             </CommandGroup>
           </CommandList>
+          {full && (
+            <p className="border-t px-3 py-2 text-muted-foreground text-xs">
+              You can choose up to {MAX_FILTER_VALUES}.
+            </p>
+          )}
           {values.length > 0 && (
             <button
               type="button"

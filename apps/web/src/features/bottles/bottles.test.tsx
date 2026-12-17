@@ -494,6 +494,27 @@ describe("BottlesPage", () => {
     expect(await screen.findByText("No bottles match")).toBeInTheDocument();
   });
 
+  it("keeps the loaded bottles when the next page or a refresh fails, and retries", async () => {
+    const { user, queryClient } = await openList();
+    const failOnce = (): void =>
+      server.use(http.get(url, () => failure("INTERNAL", 500, "Down"), { once: true }));
+    failOnce();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(names()).toEqual(["Blended whisky", "Hendrick's"]);
+    await user.click(screen.getByRole("button", { name: "Retry loading more" }));
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    failOnce();
+    void queryClient.invalidateQueries({ queryKey: ["bars", BAR_ID, "products"] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(names()).toHaveLength(3);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(names()).toHaveLength(3);
+  });
+
   it("shows a load error and retries", async () => {
     let fail = true;
     server.use(http.get(url, () => (fail ? failure("INTERNAL", 500, "Down") : page([]))));

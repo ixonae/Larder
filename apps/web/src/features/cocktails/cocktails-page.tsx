@@ -1,6 +1,7 @@
 import {
   ALCOHOL_KINDS,
   type BarSummary,
+  bottleFilter,
   COCKTAIL_METHODS,
   type Cocktail,
   type CocktailMethod,
@@ -13,15 +14,17 @@ import { type UseMutationResult, useInfiniteQuery, useQuery } from "@tanstack/re
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ArrowUpDown, ChevronRight, Heart, LayoutGrid, List, Martini } from "lucide-react";
-import type { ChangeEvent, JSX, ReactElement } from "react";
+import { type ChangeEvent, type JSX, type ReactElement, useMemo } from "react";
 import { categoryTreeQuery } from "@/api/categories.ts";
 import { type CocktailFilters, cocktailListQuery, cocktailTagsQuery } from "@/api/cocktails.ts";
 import { useSetFavourite } from "@/api/feedback.ts";
+import { bottleChoicesQuery } from "@/api/products.ts";
 import { badge } from "@/components/badge.ts";
 import { BarGate } from "@/components/bar-gate.tsx";
 import type { ChipOption } from "@/components/chip-radio-group.tsx";
 import { ChoiceMenu } from "@/components/choice-menu.tsx";
-import type { ComboboxOption } from "@/components/combobox.tsx";
+import { ClearFilters } from "@/components/clear-filters.tsx";
+import { type ComboboxOption, optionPath } from "@/components/combobox.tsx";
 import { FavouriteButton } from "@/components/favourite-button.tsx";
 import { MultiCombobox } from "@/components/multi-combobox.tsx";
 import { SearchInput } from "@/components/search-input.tsx";
@@ -29,6 +32,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/states.tsx";
 import { Thumbnail } from "@/components/thumbnail.tsx";
 import { toggleChip } from "@/components/toggle-chip.ts";
 import { Button } from "@/components/ui/button.tsx";
+import { bottleLabel } from "@/features/bottles/bottle-label.ts";
 import { categoryOptions } from "@/features/categories/category-options.tsx";
 import { useDebouncedSearch } from "@/lib/debounced-search.ts";
 import { useStoredState } from "@/lib/stored-state.ts";
@@ -177,7 +181,7 @@ const LAYOUT: Record<View, { list: string; item: string; link: string; heart: st
   list: {
     list: "flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs",
     item: "relative",
-    link: "flex items-center gap-3 py-2.5 pr-14 pl-3 transition-colors hover:bg-muted/60",
+    link: "grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 py-2.5 pr-14 pl-3 transition-colors hover:bg-muted/60 lg:flex",
     heart: "absolute top-1/2 right-1 -translate-y-1/2",
   },
   grid: {
@@ -241,9 +245,9 @@ function CocktailRow({ cocktail }: Readonly<{ cocktail: Cocktail }>): JSX.Elemen
         className="size-11"
       />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate font-medium">{cocktail.name}</span>
-          <span className="hidden shrink-0 text-muted-foreground text-xs capitalize sm:inline">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="wrap-anywhere font-medium">{cocktail.name}</span>
+          <span className="hidden wrap-anywhere text-muted-foreground text-xs capitalize sm:inline">
             {summary(cocktail)}
           </span>
           <RatingLine cocktail={cocktail} className="shrink-0 whitespace-nowrap" />
@@ -251,9 +255,11 @@ function CocktailRow({ cocktail }: Readonly<{ cocktail: Cocktail }>): JSX.Elemen
         <span className="truncate text-muted-foreground text-sm">{ingredientList(cocktail)}</span>
         <MissingLine missing={cocktail.missing} />
       </div>
-      <StockBadge missing={cocktail.missing} />
-      <AbvBadge abv={cocktail.computed.abv} />
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="col-start-2 flex flex-wrap gap-1.5 lg:flex-nowrap lg:gap-3">
+        <StockBadge missing={cocktail.missing} />
+        <AbvBadge abv={cocktail.computed.abv} />
+      </div>
+      <ChevronRight className="hidden size-4 shrink-0 text-muted-foreground lg:block" aria-hidden />
     </>
   );
 }
@@ -268,7 +274,7 @@ function CocktailCard({ cocktail }: Readonly<{ cocktail: Cocktail }>): JSX.Eleme
         icon={Martini}
         className="aspect-[5/2] h-auto w-full rounded-none object-contain"
       />
-      <div className="flex flex-1 flex-col gap-1.5 p-4">
+      <div className="flex flex-1 flex-col gap-1.5 wrap-anywhere p-4">
         <div className="flex items-start justify-between gap-3">
           <span className="font-semibold leading-snug">{cocktail.name}</span>
           <AbvBadge abv={cocktail.computed.abv} />
@@ -323,7 +329,7 @@ function MissingLine({ missing }: Readonly<{ missing: MissingIngredient[] }>): J
   );
 }
 
-/** The missing counts offered as chips; any other count still works from the URL. */
+/** Default choices. A saved URL may specify another exact count. */
 const AVAILABILITY: ChipOption<number | undefined>[] = [
   { value: undefined, label: "All" },
   { value: 0, label: "Can make now" },
@@ -354,9 +360,28 @@ function FilterOptions({
   onClear: (() => unknown) | undefined;
 }>): JSX.Element {
   const categories = useQuery(categoryTreeQuery(barId));
+  const bottles = useQuery(bottleChoicesQuery(barId));
   const tags = useQuery(cocktailTagsQuery(barId));
-  const failed = [categories, tags].find((query) => query.isError);
-  const tree = categories.data ?? [];
+  const failed = [categories, bottles, tags].find((query) => query.isError);
+  // Memoized because typing in the search box re-renders the filters on every keystroke.
+  const alcoholOptions = useMemo((): ComboboxOption[] => {
+    const bottlesByCategory = Map.groupBy(bottles.data ?? [], ({ category_id }) => category_id);
+    return categoryOptions(categories.data ?? [], (item) => ALCOHOL_KINDS.has(item.kind)).flatMap(
+      (category) => [
+        category,
+        ...(bottlesByCategory.get(category.value) ?? []).map((bottle) => ({
+          value: bottleFilter(bottle.id),
+          label: bottleLabel(bottle),
+          depth: category.depth + 1,
+          context: optionPath(category),
+        })),
+      ],
+    );
+  }, [categories.data, bottles.data]);
+  const mixerOptions = useMemo(
+    () => categoryOptions(categories.data ?? [], (item) => MIXER_KINDS.has(item.kind)),
+    [categories.data],
+  );
   const named = (items: { id: string; name: string }[] = []): { value: string; label: string }[] =>
     items.map(({ id, name }) => ({ value: id, label: name }));
 
@@ -367,15 +392,15 @@ function FilterOptions({
           label="Alcohol"
           noun="alcohol"
           values={search.alcohol}
-          options={categoryOptions(tree, (item) => ALCOHOL_KINDS.has(item.kind))}
-          pending={categories.isPending}
+          options={alcoholOptions}
+          pending={categories.isPending || bottles.isPending}
           onChange={(value: string[] | undefined): unknown => setFilter("alcohol", value)}
         />
         <FilterSelect
           label="Mixers"
           noun="mixers"
           values={search.mixer}
-          options={categoryOptions(tree, (item) => MIXER_KINDS.has(item.kind))}
+          options={mixerOptions}
           pending={categories.isPending}
           onChange={(value: string[] | undefined): unknown => setFilter("mixer", value)}
         />
@@ -397,7 +422,11 @@ function FilterOptions({
         />
         <ChoiceMenu<number | undefined>
           label="Availability"
-          options={AVAILABILITY}
+          options={
+            search.missing !== undefined && search.missing > 1
+              ? [...AVAILABILITY, { value: search.missing, label: `Missing ${search.missing}` }]
+              : AVAILABILITY
+          }
           value={search.missing}
           initial={undefined}
           onChange={(value: number | undefined): unknown => setFilter("missing", value)}
@@ -415,17 +444,7 @@ function FilterOptions({
           Favourites
         </label>
         <div className="ml-auto flex items-center gap-2">
-          {onClear && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={onClear}
-            >
-              Clear filters
-            </Button>
-          )}
+          {onClear && <ClearFilters onClear={onClear} />}
           <ChoiceMenu<CocktailSort>
             label="Sort"
             icon={ArrowUpDown}

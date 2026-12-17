@@ -20,6 +20,7 @@ import {
   type Page,
   scaleRecipe,
   spiritsContained,
+  splitAlcoholFilter,
   subtreeIds,
   type Tag,
   type UpdateCocktail,
@@ -34,7 +35,7 @@ import { listAllCategories } from "../categories/repo.ts";
 import { favouriteIds } from "../favourites/repo.ts";
 import { deleteWithImage } from "../images/service.ts";
 import { listAvailablePantryIngredientIds } from "../pantry/repo.ts";
-import { listOwnedProducts } from "../products/repo.ts";
+import { listOwnedProducts, listProductCategoryIds } from "../products/repo.ts";
 import { findUtensil } from "../utensils/repo.ts";
 import { type PersonalSummary, personalSummaries } from "./feedback.ts";
 import { listRatings } from "./feedback-repo.ts";
@@ -93,9 +94,21 @@ export function listCocktails(
   const filtered = query.missing !== undefined;
   return db.transaction((tx) => {
     const categories = listAllCategories(tx, barId);
+    const { categoryIds, bottleIds } = splitAlcoholFilter(query.alcohol ?? []);
+    const bottleCategoryIds = bottleIds.length ? listProductCategoryIds(tx, barId, bottleIds) : [];
+    // A saved filter may name a bottle that has since moved out of the alcohol kinds.
+    if (
+      bottleCategoryIds.length > 0 &&
+      categories.some(({ id, kind }) => bottleCategoryIds.includes(id) && !ALCOHOL_KINDS.has(kind))
+    ) {
+      return { items: [], next_cursor: null };
+    }
     // Each chosen category stands for itself and its descendants of the right kinds.
     const ingredientCategories = [
-      ...ingredientGroups(categories, query.alcohol, ALCOHOL_KINDS),
+      // A required bottle already satisfies its category, even when listed as a substitute.
+      ...ingredientGroups(categories, categoryIds, ALCOHOL_KINDS).filter(
+        (ids) => !bottleCategoryIds.some((id) => ids.includes(id)),
+      ),
       ...ingredientGroups(categories, query.mixer, MIXER_KINDS),
     ];
     const rows = repo.listCocktails(
@@ -103,7 +116,7 @@ export function listCocktails(
       barId,
       { ...query, limit: filtered ? undefined : query.limit + 1 },
       after,
-      ingredientCategories,
+      { ingredientCategories, bottleIds },
       userId,
     );
     if (rows.length === 0) return { items: [], next_cursor: null };

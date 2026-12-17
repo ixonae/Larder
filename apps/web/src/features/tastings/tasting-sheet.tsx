@@ -26,6 +26,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
+import { bottleLabel } from "@/features/bottles/bottle-label.ts";
 import {
   bottleCategoryOptions,
   CategoryTreeLoader,
@@ -40,7 +41,7 @@ import {
   FormField,
   useZodForm,
 } from "@/lib/form.tsx";
-import { BottlePicker, bottleLabel } from "./bottle-picker.tsx";
+import { BottlePicker } from "./bottle-picker.tsx";
 
 /** The bottle a tasting is about: enough to name it and suggest a status change. */
 export interface TastingBottle {
