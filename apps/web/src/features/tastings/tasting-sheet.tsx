@@ -51,9 +51,7 @@ export interface TastingBottle {
 
 /** A new tasting (of a known bottle, or one picked in the sheet), an edit, or closed. */
 export type TastingTarget =
-  | { kind: "new"; bottle?: TastingBottle }
-  | { kind: "edit"; tasting: Tasting }
-  | null;
+  { kind: "new"; bottle?: TastingBottle } | { kind: "edit"; tasting: Tasting } | null;
 
 /** Statuses a tasting answers: after tasting it, the bottle is no longer only wanted. */
 const WANTED: ReadonlySet<ProductStatus | null> = new Set(["want_to_buy", "want_to_try"]);
