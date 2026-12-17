@@ -26,6 +26,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
+import { bottleLabel } from "@/features/bottles/bottle-label.ts";
 import {
   bottleCategoryOptions,
   CategoryTreeLoader,
@@ -40,7 +41,7 @@ import {
   FormField,
   useZodForm,
 } from "@/lib/form.tsx";
-import { BottlePicker, bottleLabel } from "./bottle-picker.tsx";
+import { BottlePicker } from "./bottle-picker.tsx";
 
 /** The bottle a tasting is about: enough to name it and suggest a status change. */
 export interface TastingBottle {
@@ -51,9 +52,7 @@ export interface TastingBottle {
 
 /** A new tasting (of a known bottle, or one picked in the sheet), an edit, or closed. */
 export type TastingTarget =
-  | { kind: "new"; bottle?: TastingBottle }
-  | { kind: "edit"; tasting: Tasting }
-  | null;
+  { kind: "new"; bottle?: TastingBottle } | { kind: "edit"; tasting: Tasting } | null;
 
 /** Statuses a tasting answers: after tasting it, the bottle is no longer only wanted. */
 const WANTED: ReadonlySet<ProductStatus | null> = new Set(["want_to_buy", "want_to_try"]);

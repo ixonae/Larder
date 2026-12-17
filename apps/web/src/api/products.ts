@@ -27,6 +27,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "@/components/toaster.tsx";
 import { api, unwrap } from "./client.ts";
+import { collectPages } from "./pagination.ts";
 import { isFavouritesList } from "./query-cache.ts";
 import type { ApiInfiniteQueryOptions, ApiQueryOptions } from "./query-options.ts";
 import { stockMeta } from "./stock.ts";
@@ -34,6 +35,16 @@ import { stockMeta } from "./stock.ts";
 const bar: (typeof api.api.bars)[":barId"] = api.api.bars[":barId"];
 
 export const productsKey = (barId: string) => ["bars", barId, "products"] as const;
+
+export const bottleChoicesQuery = (barId: string): ApiQueryOptions<Product[], string[]> =>
+  queryOptions({
+    queryKey: [...productsKey(barId), "choices"],
+    staleTime: 60_000,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      collectPages(async (query) =>
+        unwrap(await bar.products.$get({ param: { barId }, query }, { init: { signal } })),
+      ),
+  });
 
 export interface ProductFilters {
   q?: string;

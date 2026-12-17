@@ -231,6 +231,15 @@ export function findProductRef(
     .get();
 }
 
+export function listProductCategoryIds(db: Executor, barId: string, ids: string[]): string[] {
+  return db
+    .selectDistinct({ categoryId: products.category_id })
+    .from(products)
+    .where(and(eq(products.bar_id, barId), inArray(products.id, ids)))
+    .all()
+    .map(({ categoryId }) => categoryId);
+}
+
 /** The products filed directly under a category: what stops it from being deleted. */
 export function listProductsInCategory(
   db: Executor,

@@ -33,7 +33,10 @@ export function IngredientSourcePicker({
     ...productListQuery(barId, filters),
     placeholderData: undefined,
   });
-  const pantry = useInfiniteQuery(pantryListQuery(barId, filters));
+  const pantry = useInfiniteQuery({
+    ...pantryListQuery(barId, filters),
+    placeholderData: undefined,
+  });
   // The same accent-insensitive match as the combobox uses when it filters by itself.
   const categoryQuery = searchKey(query.trim());
   const matchingCategories = categories.filter(({ name }) =>

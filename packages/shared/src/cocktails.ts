@@ -111,6 +111,24 @@ export type UpdateCocktail = z.infer<typeof updateCocktailSchema>;
 export const COCKTAIL_SORTS = ["name", "rating"] as const;
 export type CocktailSort = (typeof COCKTAIL_SORTS)[number];
 
+const BOTTLE_PREFIX = "bottle:";
+export const alcoholFilterSchema = idSchema.or(z.templateLiteral([BOTTLE_PREFIX, idSchema]));
+/** The `alcohol` filter value that selects one bottle rather than a category. */
+export const bottleFilter = (id: string): string => `${BOTTLE_PREFIX}${id}`;
+/** Splits validated `alcohol` filter values into plain category and bottle IDs. */
+export function splitAlcoholFilter(values: readonly string[]): {
+  categoryIds: string[];
+  bottleIds: string[];
+} {
+  const categoryIds: string[] = [];
+  const bottleIds: string[] = [];
+  for (const value of values) {
+    if (value.startsWith(BOTTLE_PREFIX)) bottleIds.push(value.slice(BOTTLE_PREFIX.length));
+    else categoryIds.push(value);
+  }
+  return { categoryIds, bottleIds };
+}
+
 export const listCocktailsQuerySchema = paginationQuerySchema.extend({
   /** `rating`: highest average first, unrated last, then by name. */
   sort: z.enum(COCKTAIL_SORTS).default("name"),
@@ -120,11 +138,11 @@ export const listCocktailsQuerySchema = paginationQuerySchema.extend({
   /** Any of these methods. */
   method: listOf(methodSchema).optional(),
   /**
-   * Category IDs. Uses an alcoholic ingredient (spirit, liqueur, wine or beer) in each of these
-   * categories or their descendants: with several, every one of them.
+   * Alcohol category IDs (including descendants) or bottle IDs prefixed with "bottle:".
+   * Every selection must match.
    */
-  alcohol: listOf(idSchema).optional(),
-  /** Like `alcohol`, for mixers, juices, syrups and bitters. */
+  alcohol: listOf(alcoholFilterSchema).optional(),
+  /** Category IDs only, matched like those of `alcohol`: mixers, juices, syrups and bitters. */
   mixer: listOf(idSchema).optional(),
   /** `true` lists only the caller's favourites. */
   favourite: booleanQuerySchema.optional(),

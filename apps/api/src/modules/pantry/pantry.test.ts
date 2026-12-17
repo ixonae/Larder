@@ -1,4 +1,4 @@
-import type { Page, PantryIngredient } from "@larder/shared";
+import { type Page, type PantryIngredient, pantryCategoryIdsSchema } from "@larder/shared";
 import { and, count, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { barMembers, categories, pantryIngredients, products } from "../../db/schema/index.ts";
@@ -103,6 +103,23 @@ describe("GET /pantry-ingredients", () => {
     const res = await t.send("GET", q);
     expect(res.status).toBe(400);
     expect((await errorOf(res)).code).toBe("VALIDATION");
+  });
+});
+
+describe("GET /pantry-ingredients/category-ids", () => {
+  it("returns each used category once, including changed kinds and excluding other bars", async () => {
+    const t = setup();
+    const garnish = t.cat("Garnish");
+    const changed = await t.app.request(
+      `${t.bar(t.alice.barId)}/categories/${garnish}`,
+      jsonRequest("PATCH", { kind: "juice" }),
+    );
+    expect(changed.status).toBe(200);
+    const response = await t.send("GET", "/category-ids");
+    expect(response.status).toBe(200);
+    const { items } = pantryCategoryIdsSchema.parse(await response.json());
+    expect(items.sort()).toEqual([garnish, t.cat("Pantry")].sort());
+    expect(items).not.toContain(t.cat("Garnish", t.bob.barId));
   });
 });
 

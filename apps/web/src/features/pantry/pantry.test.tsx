@@ -53,9 +53,23 @@ function useFakeApi(pageSize = 200, tree = [garnish, pantry]): void {
     http.get(treeUrl, () =>
       HttpResponse.json({ items: tree.map((c) => ({ ...c, children: [] })) }),
     ),
+    http.get(`${url}/category-ids`, () =>
+      HttpResponse.json({ items: [...new Set(store.map((item) => item.category_id))] }),
+    ),
     http.get(url, ({ request }) => {
-      const start = Number(new URL(request.url).searchParams.get("cursor") ?? 0);
-      const sorted = [...store].sort((a, b) => a.name.localeCompare(b.name));
+      const query = new URL(request.url).searchParams;
+      const start = Number(query.get("cursor") ?? 0);
+      const q = query.get("q")?.toLowerCase() ?? "";
+      const categoryId = query.get("category_id");
+      const available = query.get("available");
+      const sorted = store
+        .filter(
+          (i) =>
+            i.name.toLowerCase().includes(q) &&
+            (categoryId === null || i.category_id === categoryId) &&
+            (available === null || String(i.in_stock || i.always_available) === available),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
       const next = start + pageSize < sorted.length ? String(start + pageSize) : null;
       return HttpResponse.json({ items: sorted.slice(start, start + pageSize), next_cursor: next });
     }),
@@ -128,6 +142,218 @@ describe("PantryPage", () => {
     expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("button", { name: "Ice in stock" })).not.toBeInTheDocument();
   });
+
+  it("combines pantry search, category and availability, and refreshes after restocking", async () => {
+    const { user, router } = await open();
+    const search = screen.getByRole("searchbox", { name: "Search pantry" });
+    await user.type(search, "lemon");
+    await waitFor(() => expect(screen.queryByText("Mint")).not.toBeInTheDocument());
+    expect(await screen.findByText("Lemon")).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "Category" }));
+    await user.click(screen.getByRole("option", { name: "Pantry" }));
+    expect(await screen.findByText("No ingredients match")).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "Category" }));
+    await user.click(screen.getByRole("option", { name: "Garnish" }));
+    expect(await screen.findByText("Lemon")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Availability" }));
+    await user.click(screen.getByRole("radio", { name: "Out of stock" }));
+    expect(await screen.findByText("Lemon")).toBeVisible();
+    await user.click(stockButton("Lemon"));
+    expect(await screen.findByText("No ingredients match")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Availability" }));
+    await user.click(screen.getByRole("radio", { name: "Available" }));
+    expect(await screen.findByText("Lemon")).toBeVisible();
+    expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(search).toHaveValue("lemon");
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: "lemon" }));
+    await user.clear(search);
+    expect(await screen.findByText("Mint")).toBeVisible();
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("restores filters from the URL, and clears them with the search when nothing matches", async () => {
+    const { user, router } = renderWithProviders(
+      `/pantry?q=mint&category=${pantry.id}&available=true`,
+    );
+    const empty = await screen.findByText("No ingredients match");
+    expect(empty).toBeVisible();
+    const search = screen.getByRole("searchbox", { name: "Search pantry" });
+    expect(search).toHaveValue("mint");
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveTextContent(
+      "Category: Pantry",
+    );
+    expect(screen.getByRole("button", { name: "Availability" })).toHaveTextContent(
+      "Availability: Available",
+    );
+    await user.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(await screen.findByText("Lemon")).toBeVisible();
+    expect(search).toHaveValue("");
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("drops malformed filters, and can clear a category that no longer exists", async () => {
+    const { user, router } = renderWithProviders(`/pantry?category=${nextId()}&available=maybe`);
+    expect(await screen.findByText("No ingredients match")).toBeVisible();
+    const picker = screen.getByRole("combobox", { name: "Category" });
+    expect(picker).toHaveTextContent("Category: Unavailable");
+    expect(screen.getByRole("button", { name: "Availability" })).toHaveTextContent(
+      /^Availability$/,
+    );
+    await user.click(picker);
+    await user.click(screen.getByRole("option", { name: "All categories" }));
+    expect(await screen.findByText("Lemon")).toBeVisible();
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("keeps the previous ingredients on screen while a filter loads", async () => {
+    const reply = Promise.withResolvers<void>();
+    server.use(
+      http.get(url, async ({ request }) => {
+        if (new URL(request.url).searchParams.get("available") === "true") await reply.promise;
+      }),
+    );
+    const { user, router } = await open();
+    await user.click(screen.getByRole("button", { name: "Availability" }));
+    await user.click(screen.getByRole("radio", { name: "Available" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ available: true }));
+    expect(screen.getByText("Lemon")).toBeVisible();
+    expect(screen.queryByText("Loading the pantry…")).not.toBeInTheDocument();
+    reply.resolve();
+    await waitFor(() => expect(screen.queryByText("Lemon")).not.toBeInTheDocument());
+    expect(screen.getByText("Mint")).toBeVisible();
+  });
+
+  it("refreshes an availability filter opened while a stock update is saving", async () => {
+    const finishPatch = Promise.withResolvers<void>();
+    const filterStarted = Promise.withResolvers<void>();
+    const staleReadAborted = Promise.withResolvers<void>();
+    let firstRead = true;
+    server.use(
+      http.patch(`${url}/:id`, async () => {
+        await finishPatch.promise;
+        const lemon = byName("Lemon");
+        lemon.in_stock = true;
+        return HttpResponse.json(lemon);
+      }),
+      http.get(url, async ({ request }) => {
+        if (new URL(request.url).searchParams.get("available") !== "true") return;
+        if (!firstRead) return page([byName("Lemon")]);
+        firstRead = false;
+        request.signal.addEventListener("abort", () => staleReadAborted.resolve(), { once: true });
+        filterStarted.resolve();
+        await staleReadAborted.promise;
+        return page([]);
+      }),
+    );
+    const { user } = await open();
+    await user.click(stockButton("Lemon"));
+    await user.click(screen.getByRole("button", { name: "Availability" }));
+    await user.click(screen.getByRole("radio", { name: "Available" }));
+    await filterStarted.promise;
+    finishPatch.resolve();
+    await waitFor(() => expect(screen.queryByText("Mint")).not.toBeInTheDocument());
+    expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it.each(["new", "cached"])(
+    "refreshes a %s category filter opened while a stock update is saving",
+    async (state) => {
+      // A previously visited category has a cached page that predates the addition of Mint.
+      if (state === "cached") store = store.filter((item) => item.name !== "Mint");
+      const { user } = await open(
+        state === "cached" ? `/pantry?category=${garnish.id}` : "/pantry",
+      );
+      if (state === "cached") {
+        store.push(ingredient("Mint", garnish, { in_stock: true }));
+        await user.click(screen.getByRole("button", { name: "Clear filters" }));
+        await screen.findByText("Mint");
+      }
+      const finishPatch = Promise.withResolvers<void>();
+      const filterStarted = Promise.withResolvers<void>();
+      const staleReadAborted = Promise.withResolvers<void>();
+      let firstRead = true;
+      server.use(
+        http.patch(`${url}/:id`, async () => {
+          await finishPatch.promise;
+          store = store.map((i) => (i.name === "Lemon" ? { ...i, in_stock: true } : i));
+          return HttpResponse.json(byName("Lemon"));
+        }),
+        http.get(url, async ({ request }) => {
+          if (new URL(request.url).searchParams.get("category_id") !== garnish.id || !firstRead)
+            return;
+          firstRead = false;
+          const stale = page([byName("Lemon")]);
+          request.signal.addEventListener("abort", () => staleReadAborted.resolve(), {
+            once: true,
+          });
+          filterStarted.resolve();
+          await staleReadAborted.promise;
+          return stale;
+        }),
+      );
+      await user.click(stockButton("Lemon"));
+      await user.click(screen.getByRole("combobox", { name: "Category" }));
+      await user.click(screen.getByRole("option", { name: "Garnish" }));
+      await filterStarted.promise;
+      finishPatch.resolve();
+      await staleReadAborted.promise;
+      await waitFor(() => expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "true"));
+      expect(await screen.findByText("Mint")).toBeVisible();
+    },
+  );
+
+  it("filters by a category whose kind no longer takes new ingredients", async () => {
+    const juice: Category = { ...category("Juice"), kind: "juice" };
+    const unused: Category = { ...category("Gin"), kind: "spirit" };
+    store.push(ingredient("Lime juice", juice));
+    useFakeApi(200, [garnish, pantry, juice, unused]);
+    const { user } = await open();
+    const picker = screen.getByRole("combobox", { name: "Category" });
+    await user.click(picker);
+    expect(screen.queryByRole("option", { name: "Gin" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Juice" }));
+    await waitFor(() => expect(screen.queryByText("Lemon")).not.toBeInTheDocument());
+    expect(screen.getByText("Lime juice")).toBeVisible();
+    expect(picker).toHaveTextContent("Category: Juice");
+  });
+
+  it("keeps a reclassified category selectable across pages and other category filters", async () => {
+    const juice: Category = { ...category("Juice"), kind: "juice" };
+    store.push(ingredient("Yuzu juice", juice));
+    useFakeApi(3, [garnish, pantry, juice]);
+    const { user } = await open();
+    expect(screen.queryByText("Yuzu juice")).not.toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Category" });
+    await user.click(picker);
+    expect(await screen.findByRole("option", { name: "Juice" })).toBeVisible();
+    await user.click(screen.getByRole("option", { name: "Pantry" }));
+    await waitFor(() => expect(screen.queryByText("Lemon")).not.toBeInTheDocument());
+    await user.click(picker);
+    await user.click(screen.getByRole("option", { name: "Juice" }));
+    expect(await screen.findByText("Yuzu juice")).toBeVisible();
+  });
+
+  it.each([treeUrl, `${url}/category-ids`])(
+    "retries loading category options after %s fails",
+    async (endpoint) => {
+      const juice: Category = { ...category("Juice"), kind: "juice" };
+      store.push(ingredient("Lime juice", juice));
+      useFakeApi(200, [garnish, pantry, juice]);
+      server.use(http.get(endpoint, () => failure("INTERNAL", 500, "Boom"), { once: true }));
+      const { user } = await open();
+      expect(await screen.findByText("Boom")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(screen.queryByText("Boom")).not.toBeInTheDocument());
+      await user.click(screen.getByRole("combobox", { name: "Category" }));
+      expect(screen.getByRole("option", { name: "Garnish" })).toBeInTheDocument();
+      expect(await screen.findByRole("option", { name: "Juice" })).toBeVisible();
+    },
+  );
 
   it("shows the saved picture by default and lets editors remove it", async () => {
     const lemon = byName("Lemon");
@@ -239,6 +465,81 @@ describe("PantryPage", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
+  it("keeps the ingredients on screen when refreshing a filtered list fails", async () => {
+    const { user } = await open("/pantry?available=false");
+    let fail = true;
+    server.use(
+      http.get(url, () => {
+        if (fail) return failure("INTERNAL", 500, "Down");
+      }),
+    );
+    await user.click(stockButton("Lemon"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(screen.getByText("Egg")).toBeVisible();
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("Lemon")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Egg")).toBeVisible();
+  });
+
+  it("keeps the loaded pages when the next one fails, and retries it", async () => {
+    useFakeApi(3);
+    const { user } = await open();
+    server.use(http.get(url, () => failure("INTERNAL", 500, "Down"), { once: true }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(screen.getByText("Lemon")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry loading more" }));
+    expect(await screen.findByText("Mint")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("still loads the next page when a stock update interrupts it", async () => {
+    useFakeApi(3);
+    const { user } = await open();
+    const nextPageStarted = Promise.withResolvers<void>();
+    server.use(
+      http.get(
+        url,
+        async ({ request }) => {
+          nextPageStarted.resolve();
+          await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+          return page([]);
+        },
+        { once: true },
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await nextPageStarted.promise;
+    await user.click(stockButton("Lemon"));
+    expect(await screen.findByText("Mint")).toBeVisible();
+    expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not load the next page when the refresh after a stock update fails", async () => {
+    useFakeApi(3);
+    const { user } = await open();
+    const nextPageStarted = Promise.withResolvers<void>();
+    const cursors: (string | null)[] = [];
+    server.use(
+      http.get(url, async ({ request }) => {
+        cursors.push(new URL(request.url).searchParams.get("cursor"));
+        if (cursors.length > 1) return failure("INTERNAL", 500, "Down");
+        nextPageStarted.resolve();
+        await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+        return page([]);
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await nextPageStarted.promise;
+    await user.click(stockButton("Lemon"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    await waitFor(() => expect(stockButton("Lemon")).toBeEnabled());
+    expect(stockButton("Lemon")).toHaveAttribute("aria-pressed", "true");
+    expect(cursors).toEqual(["3", null]);
+  });
+
   it("shows an empty state, and a load error with a retry", async () => {
     let fail = true;
     server.use(http.get(url, () => (fail ? failure("INTERNAL", 500, "Down") : page([]))));
@@ -304,6 +605,38 @@ describe("IngredientSheet", () => {
       always_available: false,
     });
     await waitFor(() => expect(rows("Pantry")).toContain("HoneyIn stock"));
+  });
+
+  // Honey is added in stock, under Pantry.
+  it.each([
+    ["q=hon", true],
+    [`category=${pantry.id}&available=true`, true],
+    ["q=lemon", false],
+    [`category=${garnish.id}`, false],
+    ["available=false", false],
+  ])("with ?%s, keeps the filters after adding an ingredient: %s", async (filters, kept) => {
+    const { user, router } = renderWithProviders(`/pantry?${filters}`);
+    const search = await screen.findByRole("searchbox", { name: "Search pantry" });
+    const before = router.state.location.search;
+    await user.click(screen.getByRole("button", { name: "Add ingredient" }));
+    const sheet = await screen.findByRole("dialog", { name: "New ingredient" });
+    await user.type(await within(sheet).findByLabelText("Name"), "Honey");
+    await user.click(within(sheet).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Honey")).toBeVisible();
+    expect(router.state.location.search).toEqual(kept ? before : {});
+    if (!kept) expect(search).toHaveValue("");
+  });
+
+  it("keeps the out of stock filter after adding an ingredient that is out of stock", async () => {
+    const { user, router } = await open("/pantry?available=false");
+    await user.click(screen.getByRole("button", { name: "Add ingredient" }));
+    const sheet = await screen.findByRole("dialog", { name: "New ingredient" });
+    await user.type(await within(sheet).findByLabelText("Name"), "Honey");
+    await user.click(within(sheet).getByRole("checkbox", { name: /in stock/i }));
+    await user.click(within(sheet).getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Honey")).toBeVisible();
+    expect(router.state.location.search).toEqual({ available: false });
   });
 
   it("asks for a category when the bar has no Pantry grouping", async () => {

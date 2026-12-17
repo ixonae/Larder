@@ -3,6 +3,7 @@ import {
   isPantryCategoryKind,
   type ListPantryIngredientsQuery,
   type Page,
+  type PantryCategoryIds,
   type PantryIngredient,
   subtreeIds,
   type UpdatePantryIngredient,
@@ -42,6 +43,10 @@ export function listPantryIngredients(
     limit: query.limit + 1,
   });
   return toPage(rows, query.limit);
+}
+
+export function listPantryCategoryIds(ctx: Ctx): PantryCategoryIds {
+  return { items: repo.listPantryCategoryIds(ctx.db, ctx.barId) };
 }
 
 function requireIngredient(db: Executor, barId: string, id: string | undefined): PantryIngredient {

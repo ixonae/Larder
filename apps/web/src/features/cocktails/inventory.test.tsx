@@ -139,6 +139,17 @@ it("filters by what the bar can make and shows badges and missing items on cards
   expect(within(rows).getByText("Missing: Lemon or Bottled lemon")).toBeInTheDocument();
 });
 
+it("shows the exact missing count from a saved link and allows clearing it", async () => {
+  const { user, router } = renderWithProviders("/cocktails?missing=2");
+  const availability = await screen.findByRole("button", { name: "Availability" });
+  expect(availability).toHaveTextContent("Availability: Missing 2");
+  await user.click(availability);
+  expect(screen.getByRole("radio", { name: "Missing 2" })).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: "All" }));
+  await waitFor(() => expect(router.state.location.search).toEqual({}));
+  expect(availability).toHaveTextContent(/^Availability$/);
+});
+
 it("shows what is missing on the recipe and lets you pick an owned bottle for a generic line", async () => {
   const recipe = cocktail(3, "Gin Sour", {
     missing: [lemonMissing],

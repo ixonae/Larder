@@ -1,4 +1,10 @@
-import { COCKTAIL_METHODS, COCKTAIL_SORTS, idSchema, MAX_FILTER_VALUES } from "@larder/shared";
+import {
+  alcoholFilterSchema,
+  COCKTAIL_METHODS,
+  COCKTAIL_SORTS,
+  idSchema,
+  MAX_FILTER_VALUES,
+} from "@larder/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -17,9 +23,9 @@ import { BottlesPage, bottlesSearchSchema } from "@/features/bottles/bottles-pag
 import { CategoriesPage } from "@/features/categories/categories-page.tsx";
 import { CocktailDetailPage } from "@/features/cocktails/cocktail-detail-page.tsx";
 import { CocktailsPage } from "@/features/cocktails/cocktails-page.tsx";
-import { PantryPage } from "@/features/pantry/pantry-page.tsx";
+import { PantryPage, pantrySearchSchema } from "@/features/pantry/pantry-page.tsx";
 import { TastingsPage, tastingsSearchSchema } from "@/features/tastings/tastings-page.tsx";
-import { UtensilsPage } from "@/features/utensils/utensils-page.tsx";
+import { UtensilsPage, utensilsSearchSchema } from "@/features/utensils/utensils-page.tsx";
 import { trueOnlyFlag } from "@/lib/search-params.ts";
 
 const loadCocktailEditor = (): Promise<
@@ -66,7 +72,7 @@ const listOf = <T extends z.ZodType>(
     .catch(undefined);
 const cocktailsSearchSchema = z.object({
   q: z.string().max(100).optional().catch(undefined),
-  alcohol: listOf(idSchema),
+  alcohol: listOf(alcoholFilterSchema),
   mixer: listOf(idSchema),
   method: listOf(z.enum(COCKTAIL_METHODS)),
   tag: listOf(idSchema),
@@ -151,9 +157,19 @@ export const routeTree = rootRoute.addChildren([
     validateSearch: tastingsSearchSchema,
     component: TastingsPage,
   }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/pantry", component: PantryPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/pantry",
+    validateSearch: pantrySearchSchema,
+    component: PantryPage,
+  }),
   createRoute({ getParentRoute: () => rootRoute, path: "/categories", component: CategoriesPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/utensils", component: UtensilsPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/utensils",
+    validateSearch: utensilsSearchSchema,
+    component: UtensilsPage,
+  }),
 ]);
 
 export function createAppRouter(

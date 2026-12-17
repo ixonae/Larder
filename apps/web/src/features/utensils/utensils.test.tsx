@@ -27,8 +27,13 @@ const byName = (name: string): Utensil => store.find((u) => u.name === name) as 
 function useFakeApi(pageSize = 200): void {
   server.use(
     http.get(url, ({ request }) => {
-      const start = Number(new URL(request.url).searchParams.get("cursor") ?? 0);
-      const sorted = [...store].sort((a, b) => a.name.localeCompare(b.name));
+      const query = new URL(request.url).searchParams;
+      const start = Number(query.get("cursor") ?? 0);
+      const q = query.get("q")?.toLowerCase() ?? "";
+      const kind = query.get("kind");
+      const sorted = store
+        .filter((u) => u.name.toLowerCase().includes(q) && (kind === null || u.kind === kind))
+        .sort((a, b) => a.name.localeCompare(b.name));
       const next = start + pageSize < sorted.length ? String(start + pageSize) : null;
       return HttpResponse.json({ items: sorted.slice(start, start + pageSize), next_cursor: next });
     }),
@@ -86,6 +91,45 @@ describe("UtensilsPage", () => {
     expect(rows("Tools")).toEqual(["Jigger"]);
   });
 
+  it("combines name search and kind across pages", async () => {
+    store.push(utensil("Jigger glass"));
+    useFakeApi(1);
+    const { user } = renderWithProviders("/utensils");
+    await screen.findByText("Coupe");
+    await user.click(screen.getByRole("radio", { name: "Tools" }));
+    expect(await screen.findByText("Jigger")).toBeVisible();
+
+    const search = screen.getByRole("searchbox", { name: "Search utensils" });
+    await user.type(search, "jigger glass");
+    expect(await screen.findByText("No utensils match")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Glasses" }));
+    expect(await screen.findByText("Jigger glass")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    expect(await screen.findByText("Coupe")).toBeVisible();
+  });
+
+  it("restores filters from the URL, and clears them with the search when nothing matches", async () => {
+    const { user, router } = renderWithProviders("/utensils?q=coupe&kind=tool");
+    expect(await screen.findByText("No utensils match")).toBeVisible();
+    const search = screen.getByRole("searchbox", { name: "Search utensils" });
+    expect(search).toHaveValue("coupe");
+    expect(screen.getByRole("radio", { name: "Tools" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(await screen.findByText("Coupe")).toBeVisible();
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("drops a malformed kind from the URL", async () => {
+    renderWithProviders("/utensils?kind=spoon");
+    expect(await screen.findByText("Jigger")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+  });
+
   it("hides an empty group and loads more pages", async () => {
     store = [utensil("Coupe"), utensil("Flute"), utensil("Rocks")];
     useFakeApi(2);
@@ -95,6 +139,20 @@ describe("UtensilsPage", () => {
     await user.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() => expect(rows("Glasses")).toHaveLength(3));
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the loaded pages when the next one fails, and retries it", async () => {
+    store = [utensil("Coupe"), utensil("Flute"), utensil("Rocks")];
+    useFakeApi(2);
+    const { user } = renderWithProviders("/utensils");
+    await screen.findByText("Coupe");
+    server.use(http.get(url, () => failure("INTERNAL", 500, "Down"), { once: true }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(rows("Glasses")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Retry loading more" }));
+    await waitFor(() => expect(rows("Glasses")).toHaveLength(3));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows an empty state, and a load error with a retry", async () => {
@@ -141,6 +199,25 @@ describe("UtensilSheet", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(requests).toEqual([]);
+  });
+
+  // Highball is added as a glass.
+  it.each([
+    ["q=high&kind=glass", true],
+    ["q=coupe", false],
+    ["kind=tool", false],
+  ])("with ?%s, keeps the filters after adding a utensil: %s", async (filters, kept) => {
+    const { user, router } = renderWithProviders(`/utensils?${filters}`);
+    const search = await screen.findByRole("searchbox", { name: "Search utensils" });
+    const before = router.state.location.search;
+    await user.click(screen.getByRole("button", { name: "Add utensil" }));
+    const sheet = await screen.findByRole("dialog", { name: "New utensil" });
+    await user.type(within(sheet).getByLabelText("Name"), "Highball");
+    await user.click(within(sheet).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Highball")).toBeVisible();
+    expect(router.state.location.search).toEqual(kept ? before : {});
+    if (!kept) expect(search).toHaveValue("");
   });
 
   it("adds a glass with its capacity", async () => {

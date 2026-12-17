@@ -1,4 +1,10 @@
-import type { CocktailDetail, CocktailIngredient, CreateCocktail, Utensil } from "@larder/shared";
+import type {
+  CategoryTreeNode,
+  CocktailDetail,
+  CocktailIngredient,
+  CreateCocktail,
+  Utensil,
+} from "@larder/shared";
 import {
   act,
   type BoundFunctions,
@@ -17,6 +23,18 @@ import { choose, pick, renderWithProviders } from "@/test/render.tsx";
 const base = `/api/bars/${BAR_ID}`;
 const id = (n: number): string => fixtureId(n, "504a488cd");
 const gin = { id: id(1), name: "Gin" };
+const categoryNode = (
+  fields: Pick<CategoryTreeNode, "id" | "name" | "kind"> & Partial<CategoryTreeNode>,
+): CategoryTreeNode => ({
+  ...timestamps,
+  parent_id: null,
+  default_abv: null,
+  always_available: false,
+  description: null,
+  image_id: null,
+  children: [],
+  ...fields,
+});
 const glass: Utensil = {
   ...timestamps,
   id: id(2),
@@ -203,6 +221,85 @@ it("filters and pages cocktail cards, and restores filters after viewing a recip
   await waitFor(() => expect(requests.at(-1)?.has("q")).toBe(false));
   await user.type(screen.getByRole("searchbox"), "none");
   expect(await screen.findByText("No cocktails match")).toBeInTheDocument();
+});
+
+it("shows Campari's category path and filters by the bottle", async () => {
+  const liqueur = { id: id(60), name: "Liqueur" };
+  const bitter = { id: id(61), name: "Bitter aperitif", parent_id: liqueur.id };
+  const campari = { id: id(62), name: "Campari", category_id: bitter.id, vintage: null };
+  const negroni = { ...recipe, name: "Negroni" };
+  const spritz = { ...emptyRecipe, name: "Aperol Spritz" };
+  server.use(
+    http.get(`${base}/categories/tree`, () =>
+      HttpResponse.json({
+        items: [
+          categoryNode({
+            ...liqueur,
+            kind: "liqueur",
+            children: [categoryNode({ ...bitter, kind: "liqueur" })],
+          }),
+        ],
+      }),
+    ),
+    http.get(`${base}/products`, ({ request }) =>
+      new URL(request.url).searchParams.has("cursor")
+        ? page([campari])
+        : page(
+            [{ id: id(63), name: "Aperol", category_id: bitter.id, vintage: null }],
+            "more-bottles",
+          ),
+    ),
+    http.get(`${base}/cocktails`, ({ request }) =>
+      page(
+        new URL(request.url).searchParams.get("alcohol") === `${bitter.id},bottle:${campari.id}`
+          ? [negroni]
+          : [negroni, spritz],
+      ),
+    ),
+  );
+  const { user } = renderWithProviders("/cocktails");
+  expect(await screen.findByRole("link", { name: /Aperol Spritz/ })).toBeInTheDocument();
+
+  const alcohol = screen.getByRole("combobox", { name: "Alcohol" });
+  await user.click(alcohol);
+  const bitterOption = await screen.findByRole("option", { name: "Bitter aperitif" });
+  expect(within(bitterOption).getByText("Liqueur")).toBeVisible();
+  await user.click(bitterOption);
+  const campariOption = await screen.findByRole("option", { name: "Campari" });
+  expect(within(campariOption).getByText("Liqueur › Bitter aperitif")).toBeVisible();
+  expect(campariOption).toHaveAccessibleDescription("Liqueur › Bitter aperitif");
+  await user.click(campariOption);
+  await user.keyboard("{Escape}");
+  expect(alcohol).toHaveTextContent("Alcohol: Bitter aperitif+1");
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Aperol Spritz/ })).toBeNull());
+  expect(screen.getByRole("link", { name: /Negroni/ })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(await screen.findByRole("link", { name: /Aperol Spritz/ })).toBeInTheDocument();
+});
+
+it("uses the selected vintage when two bottles have the same name", async () => {
+  const wine = categoryNode({ id: id(64), name: "Red wine", kind: "wine", default_abv: 13 });
+  const older = { id: id(65), name: "Chateau Example", category_id: wine.id, vintage: 2019 };
+  const newer = { ...older, id: id(66), vintage: 2020 };
+  server.use(
+    http.get(`${base}/categories/tree`, () => HttpResponse.json({ items: [wine] })),
+    http.get(`${base}/products`, () => page([older, newer])),
+    http.get(`${base}/cocktails`, ({ request }) =>
+      page(
+        new URL(request.url).searchParams.get("alcohol") === `bottle:${newer.id}` ? [recipe] : [],
+      ),
+    ),
+  );
+
+  const { user } = renderWithProviders("/cocktails");
+  const alcohol = await screen.findByRole("combobox", { name: "Alcohol" });
+  await user.click(alcohol);
+  expect(await screen.findByRole("option", { name: "Chateau Example (2019)" })).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "Chateau Example (2020)" }));
+  await user.keyboard("{Escape}");
+  expect(alcohol).toHaveTextContent("Alcohol: Chateau Example (2020)");
+  expect(await screen.findByRole("link", { name: /Gimlet/ })).toBeInTheDocument();
 });
 
 it("shows the recipe, shares quantities across alternatives, and scales servings", async () => {
