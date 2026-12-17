@@ -19,6 +19,7 @@ import { BarGate } from "@/components/bar-gate.tsx";
 import { Combobox } from "@/components/combobox.tsx";
 import { CountryPicker } from "@/components/country-picker.tsx";
 import { FavouriteButton } from "@/components/favourite-button.tsx";
+import { ListFooter } from "@/components/list-footer.tsx";
 import { Score } from "@/components/score.tsx";
 import { SearchInput } from "@/components/search-input.tsx";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states.tsx";
@@ -87,7 +88,7 @@ function BottlesView({ bar }: Readonly<{ bar: BarSummary }>): JSX.Element {
   let content: ReactNode;
   if (list.isPending) {
     content = <LoadingState label="Loading bottles…" />;
-  } else if (list.isError) {
+  } else if (list.isLoadingError) {
     content = (
       <ErrorState
         error={list.error}
@@ -102,63 +103,57 @@ function BottlesView({ bar }: Readonly<{ bar: BarSummary }>): JSX.Element {
     );
   } else {
     content = (
-      <>
-        <ul
-          aria-label="Bottles"
-          className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs"
-        >
-          {items.map((product) => (
-            <li key={product.id} className="flex items-center gap-3 p-3">
-              <Thumbnail imageId={product.image_id} icon={Wine} />
-              <div className="min-w-0 flex-1">
-                <Link
-                  to="/bottles/$productId"
-                  params={{ productId: product.id }}
-                  className="block truncate font-medium hover:underline"
-                >
-                  {product.name}
-                </Link>
-                <div className="flex min-w-0 items-center gap-2">
-                  {product.tasting_summary.avg_score !== null && (
-                    <Score value={product.tasting_summary.avg_score} />
-                  )}
-                  <p className="truncate text-muted-foreground text-sm">
-                    {[
-                      product.category_name,
-                      product.producer,
-                      product.country && countryName(product.country),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                </div>
+      <ul
+        aria-label="Bottles"
+        className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs"
+      >
+        {items.map((product) => (
+          <li
+            key={product.id}
+            className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 p-3 sm:flex"
+          >
+            <Thumbnail imageId={product.image_id} icon={Wine} />
+            <div className="min-w-0 flex-1">
+              <Link
+                to="/bottles/$productId"
+                params={{ productId: product.id }}
+                className="block wrap-anywhere font-medium hover:underline"
+              >
+                {product.name}
+              </Link>
+              <div className="flex min-w-0 items-center gap-2">
+                {product.tasting_summary.avg_score !== null && (
+                  <Score value={product.tasting_summary.avg_score} />
+                )}
+                <p className="truncate text-muted-foreground text-sm">
+                  {[
+                    product.category_name,
+                    product.producer,
+                    product.country && countryName(product.country),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
               </div>
-              <FavouriteButton
-                favourite={product.is_favourite}
-                disabled={setFavourite.pendingIds.includes(product.id)}
-                onToggle={(favourite: boolean): void =>
-                  setFavourite.mutate({ id: product.id, favourite })
-                }
-              />
+            </div>
+            <FavouriteButton
+              favourite={product.is_favourite}
+              disabled={setFavourite.pendingIds.includes(product.id)}
+              onToggle={(favourite: boolean): void =>
+                setFavourite.mutate({ id: product.id, favourite })
+              }
+            />
+            <div className="col-start-2 justify-self-start empty:hidden">
               <StockAction
                 barId={bar.id}
                 currency={bar.currency}
                 product={product}
                 canEdit={canEdit}
               />
-            </li>
-          ))}
-        </ul>
-        {list.hasNextPage && (
-          <Button
-            variant="outline"
-            disabled={list.isFetchingNextPage}
-            onClick={(): ReturnType<typeof list.fetchNextPage> => list.fetchNextPage()}
-          >
-            Load more
-          </Button>
-        )}
-      </>
+            </div>
+          </li>
+        ))}
+      </ul>
     );
   }
 
@@ -240,6 +235,7 @@ function BottlesView({ bar }: Readonly<{ bar: BarSummary }>): JSX.Element {
       </fieldset>
 
       {content}
+      <ListFooter list={list} />
 
       <ProductSheet barId={bar.id} target={target} onClose={(): void => setTarget(null)} />
     </section>

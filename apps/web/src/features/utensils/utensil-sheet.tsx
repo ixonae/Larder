@@ -36,10 +36,13 @@ export type UtensilTarget = Utensil | "new" | null;
 export function UtensilSheet({
   barId,
   target,
+  onCreated,
   onClose,
 }: Readonly<{
   barId: string;
   target: UtensilTarget;
+  /** Called with a newly created utensil, before the sheet closes. */
+  onCreated: (created: Utensil) => void;
   onClose: () => void;
 }>): JSX.Element {
   const editing = target === "new" ? null : target;
@@ -50,7 +53,9 @@ export function UtensilSheet({
           <SheetTitle>{editing ? `Edit ${editing.name}` : "New utensil"}</SheetTitle>
           <SheetDescription>A glass to serve in, or a tool to make drinks with.</SheetDescription>
         </SheetHeader>
-        {target && <UtensilForm barId={barId} editing={editing} onDone={onClose} />}
+        {target && (
+          <UtensilForm barId={barId} editing={editing} onCreated={onCreated} onDone={onClose} />
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -59,10 +64,12 @@ export function UtensilSheet({
 function UtensilForm({
   barId,
   editing,
+  onCreated,
   onDone,
 }: Readonly<{
   barId: string;
   editing: Utensil | null;
+  onCreated: (created: Utensil) => void;
   onDone: () => void;
 }>): JSX.Element {
   const { create, update } = useUtensilMutations(barId);
@@ -85,6 +92,7 @@ function UtensilForm({
         ? await update.mutateAsync({ id: editing.id, json })
         : await create.mutateAsync(json);
       await picture.apply(saved.id, editing ? "Utensil saved" : "Utensil added");
+      if (!editing) onCreated(saved);
       onDone();
     } catch (err) {
       if (applyServerErrors(form, err)) return;

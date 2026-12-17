@@ -8,6 +8,7 @@ import {
 } from "@larder/shared";
 import {
   infiniteQueryOptions,
+  keepPreviousData,
   queryOptions,
   type UseMutationResult,
   useMutation,
@@ -19,27 +20,31 @@ import type { ApiInfiniteQueryOptions, ApiQueryOptions } from "./query-options.t
 
 const bar: (typeof api.api.bars)[":barId"] = api.api.bars[":barId"];
 
+type UtensilFilters = { q?: string; kind?: UtensilKind };
+
 const fetchUtensilPage = (
   barId: string,
-  query: { limit: string; cursor?: string; kind?: UtensilKind },
+  query: UtensilFilters & { limit: string; cursor?: string },
   signal: AbortSignal,
 ): Promise<Page<Utensil>> =>
   bar.utensils.$get({ param: { barId }, query }, { init: { signal } }).then(unwrap);
 
 export const utensilsKey = (barId: string) => ["bars", barId, "utensils"] as const;
 
-/** Every utensil of the bar, sorted by name, in pages as large as the API allows ("Load more"). */
+/** Matching utensils, sorted by name and paged before grouping on the screen. */
 export const utensilListQuery = (
   barId: string,
-): ApiInfiniteQueryOptions<Utensil, string, string[]> =>
+  filters: UtensilFilters,
+): ApiInfiniteQueryOptions<Utensil, string, (string | UtensilFilters)[]> =>
   infiniteQueryOptions({
-    queryKey: [...utensilsKey(barId), "list"],
+    queryKey: [...utensilsKey(barId), "list", filters],
     queryFn: ({ pageParam, signal }: { pageParam: string; signal: AbortSignal }) =>
       fetchUtensilPage(
         barId,
-        { limit: String(MAX_PAGE_LIMIT), cursor: pageParam || undefined },
+        { ...filters, limit: String(MAX_PAGE_LIMIT), cursor: pageParam || undefined },
         signal,
       ),
+    placeholderData: keepPreviousData,
     initialPageParam: "",
     getNextPageParam: (last: Page<Utensil>) => last.next_cursor ?? undefined,
   });

@@ -11,6 +11,7 @@ import {
 } from "@larder/shared";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import { cn } from "cn";
 import { NotebookPen, Plus, SlidersHorizontal, X } from "lucide-react";
 import { type ChangeEvent, type JSX, type ReactNode, useState } from "react";
 import { z } from "zod";
@@ -33,10 +34,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet.tsx";
+import { bottleLabel } from "@/features/bottles/bottle-label.ts";
 import { BottlesTabs } from "@/features/bottles/bottles-tabs.tsx";
 import { bottleCategoryOptions } from "@/features/categories/category-options.tsx";
 import { trueOnlyFlag } from "@/lib/search-params.ts";
-import { BottlePicker, bottleLabel } from "./bottle-picker.tsx";
+import { BottlePicker } from "./bottle-picker.tsx";
 import { TastingEntry } from "./tasting-entry.tsx";
 import { TastingSheet, type TastingTarget } from "./tasting-sheet.tsx";
 
@@ -166,7 +168,8 @@ function TastingsView({ bar }: Readonly<{ bar: BarSummary }>): JSX.Element {
   }
 
   return (
-    <section className="mx-auto flex max-w-3xl flex-col gap-4">
+    // Let the last entry scroll clear of the floating Add tasting button.
+    <section className={cn("mx-auto flex max-w-5xl flex-col gap-4", canEdit && "pb-14")}>
       <BottlesTabs />
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-3xl">Tastings</h1>
@@ -177,8 +180,8 @@ function TastingsView({ bar }: Readonly<{ bar: BarSummary }>): JSX.Element {
       </div>
       {search.product && (
         <div className="flex">
-          <span className="flex items-center gap-1 rounded-full border bg-card py-1 pr-1 pl-3 text-sm">
-            {selectedBottleLabel}
+          <span className="flex min-w-0 items-center gap-1 rounded-full border bg-card py-1 pr-1 pl-3 text-sm">
+            <span className="truncate">{selectedBottleLabel}</span>
             <button
               type="button"
               aria-label="Show every bottle"

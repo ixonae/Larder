@@ -1,5 +1,5 @@
 import type { PantryIngredient } from "@larder/shared";
-import { Infinity as Always, Check, Plus } from "lucide-react";
+import { Infinity as Always, Circle, CircleCheck } from "lucide-react";
 import type { JSX } from "react";
 import { useSetPantryStock } from "@/api/pantry.ts";
 import { toast } from "@/components/toaster.tsx";
@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button.tsx";
 
 /**
  * A staple shows a badge: it counts as available whatever its stock. Anything else gets a one-tap
- * in/out of stock toggle; viewers only see the state.
+ * in/out of stock toggle; viewers only see the state. Phones show just the toggle's icon, leaving
+ * room for the ingredient's name.
  */
 export function StockToggle({
   barId,
@@ -23,7 +24,9 @@ export function StockToggle({
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-1 font-medium text-secondary-foreground text-xs">
         <Always className="size-3.5" aria-hidden />
-        Always available
+        <span>
+          Always<span className="max-sm:sr-only"> available</span>
+        </span>
       </span>
     );
   }
@@ -33,6 +36,7 @@ export function StockToggle({
     <Button
       variant={ingredient.in_stock ? "default" : "outline"}
       size="sm"
+      className="max-sm:size-9 max-sm:has-[>svg]:px-0"
       aria-pressed={ingredient.in_stock}
       aria-label={`${ingredient.name} in stock`}
       disabled={setStock.isPending}
@@ -49,8 +53,8 @@ export function StockToggle({
         )
       }
     >
-      {ingredient.in_stock ? <Check aria-hidden /> : <Plus aria-hidden />}
-      {label}
+      {ingredient.in_stock ? <CircleCheck aria-hidden /> : <Circle aria-hidden />}
+      <span className="max-sm:sr-only">{label}</span>
     </Button>
   );
 }

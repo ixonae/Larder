@@ -34,6 +34,7 @@ const inCocktails = (barId: string, ids: string[]): SQL | undefined =>
     eq(ingredients.bar_id, barId),
     sql`${ingredients.cocktail_id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
   );
+type SourceField = "category_id" | "product_id" | "pantry_ingredient_id";
 type SourceFields = { source_category_id: string; name: string; product_abv: number | null };
 type UnselectedAudit = "bar_id" | "created_by" | "created_at" | "updated_at";
 type IngredientRow = Omit<typeof ingredients.$inferSelect, UnselectedAudit> & SourceFields;
@@ -114,6 +115,37 @@ export function usesCategories(db: Executor, barId: string, categoryIds: string[
   );
 }
 
+/** An ingredient line that names the item itself or as one of its substitutes. */
+function namesSource(db: Executor, barId: string, field: SourceField, id: string): SQL | undefined {
+  const substitutes = db
+    .select({ id: alternatives.id })
+    .from(alternatives)
+    .where(
+      and(
+        eq(alternatives.bar_id, barId),
+        eq(alternatives.ingredient_id, ingredients.id),
+        eq(alternatives[field], id),
+      ),
+    );
+  return or(eq(ingredients[field], id), exists(substitutes));
+}
+
+export function usesBottle(db: Executor, barId: string, productId: string): SQL {
+  return exists(
+    db
+      .select({ id: ingredients.id })
+      .from(ingredients)
+      .where(
+        and(
+          eq(ingredients.bar_id, barId),
+          eq(ingredients.cocktail_id, cocktails.id),
+          eq(ingredients.preparation_only, false),
+          namesSource(db, barId, "product_id", productId),
+        ),
+      ),
+  );
+}
+
 export function listAlternatives(
   db: Executor,
   barId: string,
@@ -139,19 +171,9 @@ export function listAlternatives(
 export function listIngredientUsage(
   db: Executor,
   barId: string,
-  field: "category_id" | "product_id" | "pantry_ingredient_id",
+  field: SourceField,
   id: string,
 ): { id: string; name: string }[] {
-  const substitutes = db
-    .select({ id: alternatives.id })
-    .from(alternatives)
-    .where(
-      and(
-        eq(alternatives.bar_id, barId),
-        eq(alternatives.ingredient_id, ingredients.id),
-        eq(alternatives[field], id),
-      ),
-    );
   const lines = db
     .select({ id: ingredients.id })
     .from(ingredients)
@@ -159,7 +181,7 @@ export function listIngredientUsage(
       and(
         eq(ingredients.bar_id, barId),
         eq(ingredients.cocktail_id, cocktails.id),
-        or(eq(ingredients[field], id), exists(substitutes)),
+        namesSource(db, barId, field, id),
       ),
     );
   return db

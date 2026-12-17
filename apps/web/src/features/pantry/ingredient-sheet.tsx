@@ -40,10 +40,13 @@ export type IngredientTarget = PantryIngredient | "new" | null;
 export function IngredientSheet({
   barId,
   target,
+  onCreated,
   onClose,
 }: Readonly<{
   barId: string;
   target: IngredientTarget;
+  /** Called with a newly created ingredient, before the sheet closes. */
+  onCreated: (created: PantryIngredient) => void;
   onClose: () => void;
 }>): JSX.Element {
   const editing = target === "new" ? null : target;
@@ -57,7 +60,13 @@ export function IngredientSheet({
         {target && (
           <CategoryTreeLoader barId={barId}>
             {(tree: CategoryTreeNode[]): JSX.Element => (
-              <IngredientForm barId={barId} editing={editing} onDone={onClose} tree={tree} />
+              <IngredientForm
+                barId={barId}
+                editing={editing}
+                onCreated={onCreated}
+                onDone={onClose}
+                tree={tree}
+              />
             )}
           </CategoryTreeLoader>
         )}
@@ -72,12 +81,14 @@ const formSchema = createPantryIngredientSchema.extend({ category_id: categoryId
 interface FormProps {
   barId: string;
   editing: PantryIngredient | null;
+  onCreated: (created: PantryIngredient) => void;
   onDone: () => void;
 }
 
 function IngredientForm({
   barId,
   editing,
+  onCreated,
   onDone,
   tree,
 }: FormProps & { tree: CategoryTreeNode[] }): JSX.Element {
@@ -110,6 +121,7 @@ function IngredientForm({
         ? await update.mutateAsync({ id: editing.id, json })
         : await create.mutateAsync(json);
       await picture.apply(saved.id, editing ? "Ingredient saved" : "Ingredient added");
+      if (!editing) onCreated(saved);
       onDone();
     } catch (err) {
       if (applyServerErrors(form, err)) return;

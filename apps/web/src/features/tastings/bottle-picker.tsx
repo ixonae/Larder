@@ -5,12 +5,10 @@ import { productListQuery } from "@/api/products.ts";
 import { Combobox, type ComboboxProps } from "@/components/combobox.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Label } from "@/components/ui/label.tsx";
+import { bottleLabel } from "@/features/bottles/bottle-label.ts";
 import { useDebouncedSearch } from "@/lib/debounced-search.ts";
 
 const PICKER_PAGE_SIZE = 25;
-
-export const bottleLabel = ({ name, vintage }: Pick<Product, "name" | "vintage">): string =>
-  vintage === null ? name : `${name} (${vintage})`;
 
 /** Search and page through bottles when recording or filtering tastings. */
 export function BottlePicker({

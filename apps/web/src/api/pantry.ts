@@ -1,44 +1,64 @@
 import {
   type CreatePantryIngredient,
+  type ListPantryIngredientsQuery,
   MAX_PAGE_LIMIT,
   type Page,
+  type PantryCategoryIds,
   type PantryIngredient,
   type UpdatePantryIngredient,
 } from "@larder/shared";
 import {
   type InfiniteData,
   infiniteQueryOptions,
+  keepPreviousData,
+  noop,
+  type Query,
+  queryOptions,
   type UseMutationResult,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, unwrap } from "./client.ts";
-import type { ApiInfiniteQueryOptions } from "./query-options.ts";
+import { patchQueries } from "./query-cache.ts";
+import type { ApiInfiniteQueryOptions, ApiQueryOptions } from "./query-options.ts";
 import { stockMeta } from "./stock.ts";
 
 const bar: (typeof api.api.bars)[":barId"] = api.api.bars[":barId"];
 
-type PantryFilters = { q?: string; limit?: number };
+type PantryFilters = Omit<ListPantryIngredientsQuery, "cursor" | "limit"> & { limit?: number };
 
 export const pantryKey = (barId: string) => ["bars", barId, "pantry"] as const;
+const pantryListKey = (barId: string) => [...pantryKey(barId), "list"] as const;
+
+export const pantryCategoryIdsQuery = (
+  barId: string,
+): ApiQueryOptions<PantryCategoryIds, string[]> =>
+  queryOptions({
+    queryKey: [...pantryKey(barId), "category-ids"],
+    queryFn: async () =>
+      unwrap(await bar["pantry-ingredients"]["category-ids"].$get({ param: { barId } })),
+  });
 
 /** Pantry ingredients sorted by name. The Pantry screen uses larger pages than the recipe picker. */
 export const pantryListQuery = (
   barId: string,
-  filters?: PantryFilters,
-): ApiInfiniteQueryOptions<PantryIngredient, string, (string | PantryFilters | undefined)[]> =>
+  filters: PantryFilters,
+): ApiInfiniteQueryOptions<PantryIngredient, string, (string | PantryFilters)[]> =>
   infiniteQueryOptions({
-    queryKey: [...pantryKey(barId), "list", filters],
+    queryKey: [...pantryListKey(barId), filters],
     queryFn: async ({ pageParam, signal }: { pageParam: string; signal: AbortSignal }) => {
       const query = {
-        limit: String(filters?.limit ?? MAX_PAGE_LIMIT),
+        limit: String(filters.limit ?? MAX_PAGE_LIMIT),
         cursor: pageParam || undefined,
-        q: filters?.q,
+        q: filters.q,
+        category_id: filters.category_id,
+        available: filters.available?.toString(),
       };
       return unwrap(
         await bar["pantry-ingredients"].$get({ param: { barId }, query }, { init: { signal } }),
       );
     },
+    placeholderData: keepPreviousData,
     initialPageParam: "",
     getNextPageParam: (last: Page<PantryIngredient>) => last.next_cursor ?? undefined,
   });
@@ -85,7 +105,9 @@ type ListData = InfiniteData<Page<PantryIngredient>, string>;
 
 /**
  * The one-tap stock toggle. The answer is written straight into the cached list, so a tap costs no
- * refetch of every page; the list is only marked stale.
+ * refetch of every page. Availability filters are refreshed because the ingredient can enter or
+ * leave their result set. Restart interrupted reads even if they already had cached pages, and then
+ * load the next page again if that is what was interrupted.
  */
 export function useSetPantryStock(
   barId: string,
@@ -96,22 +118,39 @@ export function useSetPantryStock(
     mutationFn: ({ id, in_stock }: { id: string; in_stock: boolean }) =>
       patchIngredient(barId, id, { in_stock }),
     onSuccess: async (saved: PantryIngredient) => {
-      const { queryKey } = pantryListQuery(barId);
-      // A refetch already on its way (window focus) holds pre-tap data: drop it so it cannot land
-      // over this answer. The list is marked stale below and refetched on the next visit.
-      await queryClient.cancelQueries({ queryKey });
-      // Only lists still in the cache are touched; those always hold data once the toggle rendered.
-      queryClient.setQueriesData<ListData>({ queryKey, exact: true }, (data) => {
-        const list = data as ListData;
-        return {
-          ...list,
-          pages: list.pages.map((page) => ({
-            ...page,
-            items: page.items.map((i) => (i.id === saved.id ? saved : i)),
-          })),
-        };
+      const queryKey = pantryListKey(barId);
+      const interrupted = queryClient.getQueryCache().findAll({
+        queryKey,
+        predicate: (query: Query) => query.state.fetchStatus !== "idle",
       });
-      return queryClient.invalidateQueries({ queryKey: pantryKey(barId), refetchType: "none" });
+      const loadingMore = interrupted.filter(
+        ({ state }) => state.fetchMeta?.fetchMore?.direction === "forward",
+      );
+      // Any request already on its way (window focus, a new filter) may hold pre-tap data: drop it
+      // so it cannot land over this answer.
+      await queryClient.cancelQueries({ queryKey });
+      patchQueries<ListData>(queryClient, queryKey, (list) => ({
+        ...list,
+        pages: list.pages.map((page) => ({
+          ...page,
+          items: page.items.map((i) => (i.id === saved.id ? saved : i)),
+        })),
+      }));
+      await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+      await queryClient.refetchQueries({
+        queryKey,
+        type: "active",
+        predicate: (query: Query) =>
+          interrupted.includes(query) ||
+          (query.queryKey.at(-1) as PantryFilters).available !== undefined,
+      });
+      for (const query of loadingMore) {
+        // Not awaited, and a failure shows under the list: the stock itself is already saved.
+        if (query.isActive() && query.state.status === "success")
+          void query
+            .fetch(undefined, { meta: { fetchMore: { direction: "forward" } } })
+            .catch(noop);
+      }
     },
   });
 }

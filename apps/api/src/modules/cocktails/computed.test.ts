@@ -11,13 +11,14 @@ import {
 } from "@larder/shared";
 import { expect, test } from "vitest";
 import type { Db } from "../../db/client.ts";
-import { categories, tags } from "../../db/schema/index.ts";
+import { categories, products, tags } from "../../db/schema/index.ts";
 import { createTestApp, jsonRequest, readJson, type TestApp } from "../../test/app.ts";
 
 async function setup(): Promise<{
   app: TestApp["app"];
   db: Db;
   bob: { userId: string; barId: string };
+  bar: string;
   path: string;
   post: (entity: string, input: object) => Promise<Response>;
   create: (name: string, patch: object) => Promise<CocktailDetail>;
@@ -66,6 +67,7 @@ async function setup(): Promise<{
     app,
     db,
     bob,
+    bar,
     path,
     post,
     create,
@@ -268,4 +270,79 @@ test("filters by several alcohols, mixers, tags and methods", async () => {
   }
   const many = Array.from({ length: 21 }, () => newId()).join(",");
   expect((await app.request(`${path}?tag=${many}`)).status).toBe(400);
+});
+
+test("an alcohol filter stops matching a bottle moved to a mixer kind, even as a substitute", async () => {
+  const { app, bar, create, list, leaf, other, bottle, post } = await setup();
+  const measure = { amount: 10, unit: "ml" };
+  const second = await readJson<Product>(
+    await post("products", { name: "Second bottle", category_id: other.id, abv: 40 }),
+  );
+  await create("Direct", { ingredients: [{ product_id: bottle, ...measure }] });
+  await create("Substitute", {
+    ingredients: [{ product_id: second.id, ...measure, alternatives: [{ product_id: bottle }] }],
+  });
+  const query = `alcohol=bottle:${bottle}`;
+  expect((await list(query)).items.map(({ name }) => name)).toEqual(["Direct", "Substitute"]);
+  const category = `${bar}/categories/${leaf.id}`;
+  expect((await app.request(category, jsonRequest("PATCH", { kind: "mixer" }))).status).toBe(200);
+  expect((await list(query)).items).toEqual([]);
+  expect((await list(`${query},bottle:${second.id}`)).items).toEqual([]);
+  expect((await list(`alcohol=bottle:${second.id}`)).items.map(({ name }) => name)).toEqual([
+    "Substitute",
+  ]);
+});
+
+test("filters recipes by the exact bottle, including named substitutes, before paging", async () => {
+  const { app, db, bob, path, create, list, family, leaf, other, bottle, zero } = await setup();
+  const measure = { amount: 10, unit: "ml" };
+  await create("A Category", { ingredients: [{ category_id: leaf.id, ...measure }] });
+  await create("B Other bottle", { ingredients: [{ product_id: zero, ...measure }] });
+  const exact = await create("C Exact bottle", {
+    ingredients: [{ product_id: bottle, ...measure }],
+  });
+  const substitute = await create("D Substitute", {
+    ingredients: [
+      {
+        category_id: other.id,
+        ...measure,
+        alternatives: [{ product_id: bottle }, { product_id: zero }],
+      },
+    ],
+  });
+  await create("E Preparation only", {
+    ingredients: [{ product_id: bottle, ...measure, preparation_only: true }],
+  });
+  const query = `alcohol=${family.id},bottle:${bottle}`;
+  const first = await list(`${query}&limit=1`);
+  expect(first.items.map(({ id }) => id)).toEqual([exact.id]);
+  expect(first.next_cursor).toBeTypeOf("string");
+  expect(
+    (await list(`${query}&limit=1&cursor=${first.next_cursor}`)).items.map(({ id }) => id),
+  ).toEqual([substitute.id]);
+  expect((await list(`${query},bottle:${zero}`)).items.map(({ id }) => id)).toEqual([
+    substitute.id,
+  ]);
+  expect((await list(`alcohol=${other.id},bottle:${bottle}`)).items.map(({ id }) => id)).toEqual([
+    substitute.id,
+  ]);
+  expect((await list(`alcohol=${family.id}`)).items.map(({ name }) => name)).toEqual([
+    "A Category",
+    "B Other bottle",
+    "C Exact bottle",
+  ]);
+
+  const audit = { bar_id: bob.barId, created_by: bob.userId };
+  const foreignCategory = db
+    .insert(categories)
+    .values({ ...audit, name: leaf.name, kind: "spirit" })
+    .returning()
+    .get();
+  const foreignBottle = db
+    .insert(products)
+    .values({ ...audit, name: "Bottle", category_id: foreignCategory.id, abv: 30 })
+    .returning()
+    .get();
+  expect((await list(`alcohol=bottle:${foreignBottle.id}`)).items).toEqual([]);
+  expect((await app.request(`${path}?alcohol=bottle:Campari`)).status).toBe(400);
 });

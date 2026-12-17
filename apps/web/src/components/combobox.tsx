@@ -1,7 +1,8 @@
 import { searchKey } from "@larder/shared";
 import { cn } from "cn";
-import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, Plus } from "lucide-react";
 import { type JSX, type ReactNode, type Ref, useState } from "react";
+import { filterPill } from "@/components/filter-pill.ts";
 import {
   Command,
   CommandEmpty,
@@ -64,6 +65,8 @@ export interface ComboboxProps {
   create?: { label: (text: string) => string; onSelect: (text: string) => void };
   /** Extra content under the list, such as a loading line or a "load more" button. */
   footer?: ReactNode;
+  /** Shows the trigger as a filter pill with this name: "Category", then "Category: Citrus". */
+  pill?: string;
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
@@ -84,6 +87,7 @@ export function Combobox({
   search,
   create,
   footer,
+  pill,
   className,
   ...trigger
 }: Readonly<ComboboxProps>): JSX.Element {
@@ -120,14 +124,26 @@ export function Combobox({
       <PopoverTrigger
         type="button"
         role="combobox"
+        aria-label={pill}
         className={cn(
-          "flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive md:text-sm dark:bg-input/30",
+          pill
+            ? filterPill({ active: value !== "" })
+            : "flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-left text-base shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive md:text-sm dark:bg-input/30",
           className,
         )}
         {...trigger}
       >
-        <span className={cn("truncate", !value && "text-muted-foreground")}>{label}</span>
-        <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden />
+        {pill ? (
+          <>
+            <span className="truncate">{value ? `${pill}: ${label}` : pill}</span>
+            <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden />
+          </>
+        ) : (
+          <>
+            <span className={cn("truncate", !value && "text-muted-foreground")}>{label}</span>
+            <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden />
+          </>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="start"
