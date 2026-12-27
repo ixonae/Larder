@@ -192,6 +192,8 @@ it("uses the configured API origin for the development proxy", async () => {
 async function startServer(overrides: InlineConfig): Promise<ViteDevServer> {
   const server = await createServer({
     ...config,
+    // Keep these short-lived servers from replacing the running dev server's optimized dependencies.
+    cacheDir: fixtureDirectory(),
     logLevel: "silent",
     optimizeDeps: { noDiscovery: true },
     ...overrides,

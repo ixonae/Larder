@@ -3,7 +3,7 @@ import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { server } from "./msw.ts";
 
-/** jsdom has no matchMedia; tests can override `matches` per case. */
+/** Tests can override `matches` per case. */
 export const mediaQuery = {
   matches: false,
   addEventListener: vi.fn(),
@@ -12,10 +12,6 @@ export const mediaQuery = {
 Object.defineProperty(window, "matchMedia", { value: () => mediaQuery, writable: true });
 // The router restores scroll on navigation; jsdom does not implement it.
 window.scrollTo = (): void => {};
-// Radix primitives (toast swipe) use pointer capture, which jsdom lacks.
-Element.prototype.hasPointerCapture ??= vi.fn(() => false);
-Element.prototype.releasePointerCapture ??= vi.fn();
-Element.prototype.setPointerCapture ??= vi.fn();
 // The combobox (cmdk in a Radix popover) scrolls the active option into view and measures its trigger.
 Element.prototype.scrollIntoView ??= vi.fn();
 globalThis.ResizeObserver ??= class {

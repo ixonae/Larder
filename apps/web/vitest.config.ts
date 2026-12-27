@@ -9,7 +9,7 @@ export default defineProject({
   },
   test: {
     name: "web",
-    environment: "jsdom",
+    environment: "./vitest.environment.ts",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
   },
