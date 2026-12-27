@@ -37,6 +37,7 @@ jobs:
           test "$(node -p "require('./package.json').engines.node")" = "$pinned_node_version"
           grep -qF "FROM node:${pinned_node_version}-trixie-slim@sha256:" docker/Dockerfile
       - run: pnpm install --frozen-lockfile
+      - run: npm ci --prefix .github/release --ignore-scripts --no-audit --no-fund
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Run tests with coverage
