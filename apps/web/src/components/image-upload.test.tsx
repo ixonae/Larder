@@ -1,7 +1,7 @@
 import { buildTree, type Category, type Product } from "@larder/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { assert, beforeEach, describe, expect, it } from "vitest";
 import { failure, fixtureId, page, timestamps } from "@/test/fixtures.ts";
 import { BAR_ID, server } from "@/test/msw.ts";
 import { choose, renderWithProviders } from "@/test/render.tsx";
@@ -41,7 +41,7 @@ const bottle = (id: number, name: string, image_id: string | null): Product => (
 });
 
 let store: Product[] = [];
-let requests: { method: string; path: string; type?: string }[] = [];
+let requests: { method: string; path: string; file?: FormDataEntryValue | null }[] = [];
 const photo = (): File => new File(["png"], "lime.png", { type: "image/png" });
 
 beforeEach(() => {
@@ -63,10 +63,9 @@ beforeEach(() => {
     http.patch(`${url}/:id`, ({ params }) =>
       HttpResponse.json(store.find((p) => p.id === params.id)),
     ),
-    http.put(`${url}/:id/image`, ({ request, params }) => {
-      // jsdom's multipart bodies cannot be parsed back here; the content type shows a form was sent.
-      const type = request.headers.get("content-type") ?? "";
-      requests.push({ method: "PUT", path: params.id as string, type: type.split(";")[0] });
+    http.put(`${url}/:id/image`, async ({ request, params }) => {
+      const file = (await request.formData()).get("file");
+      requests.push({ method: "PUT", path: params.id as string, file });
       return HttpResponse.json({ id: IMAGE });
     }),
     http.delete(`${url}/:id/image`, ({ params }) => {
@@ -119,7 +118,12 @@ describe("ImageUpload", () => {
     expect(within(sheet).getByRole("button", { name: "Replace" })).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Add" }));
     expect(await screen.findByText("Bottle added")).toBeInTheDocument();
-    expect(requests).toEqual([{ method: "PUT", path: store[2]?.id, type: "multipart/form-data" }]);
+    expect(requests).toMatchObject([{ method: "PUT", path: store[2]?.id }]);
+    const file = requests[0]?.file;
+    assert.instanceOf(file, File);
+    expect(file.name).toBe("lime.png");
+    expect(file.type).toBe("image/png");
+    expect(await file.text()).toBe("png");
   });
 
   it("forgets a picked photo on Remove when the bottle had none, and ignores a cancelled pick", async () => {
